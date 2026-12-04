@@ -2,9 +2,9 @@
 Description=Mobile paper workspace
 
 [Service]
-WorkingDirectory=%h/paper-mobile
+WorkingDirectory=%h/PaperMaker
 # The writing CLIs use the owner's Bash environment and Node installation.
-ExecStart=/usr/bin/bash -ic 'cd "$$HOME/paper-mobile" && PATH="$$HOME/.local/node/bin:$$PATH" exec "$$HOME/.local/node/bin/node" --import tsx server.mjs'
+ExecStart=/usr/bin/bash -ic 'cd "$$HOME/PaperMaker" && PATH="$$HOME/.local/node/bin:$$PATH" exec "$$HOME/.local/node/bin/node" --import tsx server.mjs'
 UMask=0077
 Restart=on-failure
 RestartSec=4

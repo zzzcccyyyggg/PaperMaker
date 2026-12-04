@@ -7,8 +7,8 @@
 需要 Linux、Git 和 Node.js 22.22 或更高版本。
 
 ```sh
-git clone https://github.com/zzzcccyyyggg/PaperMaker.git ~/paper-mobile
-cd ~/paper-mobile
+git clone https://github.com/zzzcccyyyggg/PaperMaker.git ~/PaperMaker
+cd ~/PaperMaker
 npm ci
 npm test
 npm start

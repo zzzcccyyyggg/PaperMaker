@@ -4,7 +4,7 @@ Description=Private FRP tunnel for the paper workspace
 [Service]
 Environment="PATH=%h/Tools/frp:%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
 UnsetEnvironment=http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
-ExecStart=/usr/bin/env frpc -c %h/paper-mobile/.runtime/relay/domestic-frp/origin.toml
+ExecStart=/usr/bin/env frpc -c %h/PaperMaker/.runtime/relay/domestic-frp/origin.toml
 UMask=0077
 Restart=always
 RestartSec=8s
