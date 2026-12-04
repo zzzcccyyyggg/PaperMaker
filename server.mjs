@@ -36,7 +36,7 @@ app.get('/', (req, reply) => Object.keys(req.query).length
   ? reply.sendFile('index.html', path.join(ROOT,'dist')) : reply.redirect('/mobile/'));
 app.get('/mobile', (_, reply) => reply.redirect('/mobile/'));
 app.get('/mobile/', (_, reply) => reply.sendFile('index.html', publicDir));
-const assets = ['app.mjs', 'review.mjs', 'latex.mjs', 'paper.mjs', 'chat.mjs', 'chat-markdown.mjs', 'host-picker.mjs', 'pdf.mjs', 'research.mjs', 'terminal.mjs', 'reader.mjs', 'reader-text.mjs', 'style.css', 'reader.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+const assets = ['app.mjs', 'review.mjs', 'latex.mjs', 'paper.mjs', 'chat.mjs', 'chat-markdown.mjs', 'git.mjs', 'host-picker.mjs', 'pdf.mjs', 'research.mjs', 'terminal.mjs', 'reader.mjs', 'reader-text.mjs', 'style.css', 'reader.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 for (const name of assets) app.get('/mobile/' + name, (_, reply) => reply.sendFile(name, publicDir));
 for (const [name, dir] of [['xterm.mjs','@xterm/xterm/lib'], ['xterm.css','@xterm/xterm/css'], ['addon-fit.mjs','@xterm/addon-fit/lib']]) {
   app.get('/mobile/vendor/terminal/'+name, (_,reply)=>reply.sendFile(name,path.join(home,'node_modules',dir)));

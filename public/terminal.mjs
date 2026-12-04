@@ -1,11 +1,24 @@
 const el=id=>document.getElementById(id);
-const keys={interrupt:'\x03',escape:'\x1b',tab:'\t',up:'\x1b[A',down:'\x1b[B',enter:'\r'};
+const keys={interrupt:'\x03',escape:'\x1b',tab:'\t',left:'\x1b[D',up:'\x1b[A',down:'\x1b[B',right:'\x1b[C',enter:'\r'};
+
+export function applyCtrlModifier(value) {
+  if (typeof value !== 'string' || !value.length) return value;
+  const ch = value[0];
+  if (ch >= 'a' && ch <= 'z') return String.fromCharCode(ch.charCodeAt(0) - 96) + value.slice(1);
+  if (ch >= 'A' && ch <= 'Z') return String.fromCharCode(ch.charCodeAt(0) - 64) + value.slice(1);
+  const specials = { '@': '\x00', '[': '\x1b', '\\': '\x1c', ']': '\x1d', '^': '\x1e', '_': '\x1f', '?': '\x7f', ' ': '\x00' };
+  if (Object.hasOwn(specials, ch)) return specials[ch] + value.slice(1);
+  return value;
+}
+
 export function terminalPanel({api,project,onReturn,report}){
   const dialog=el('terminal-dialog'),screen=el('terminal-screen'),menu=el('terminal-repo'),status=el('terminal-status'),end=el('terminal-end');
-  let term,fit,active,opening=0,modules,resizeTimer;
+  const ctrlBtn=dialog.querySelector('[data-mod="ctrl"]');
+  let term,fit,active,opening=0,modules,resizeTimer,ctrlArmed=false;
   let readGeneration=0;
+  function setCtrl(on){ctrlArmed=Boolean(on);if(ctrlBtn)ctrlBtn.setAttribute('aria-pressed',String(ctrlArmed));}
   function sessionKey(id,repo){return 'paper-mobile:terminal:'+id+':'+(repo||'paper');}
-  function disconnect(){++opening;++readGeneration;active=null;clearTimeout(resizeTimer);}
+  function disconnect(){++opening;++readGeneration;active=null;clearTimeout(resizeTimer);setCtrl(false);}
   function showError(e){status.textContent=e.message || '终端连接中断。';}
   function resize(){
     if(!dialog.open || !term)return;
@@ -55,7 +68,11 @@ export function terminalPanel({api,project,onReturn,report}){
     if(!term){
       term=new Terminal({fontFamily:'ui-monospace, monospace',fontSize:14,cursorBlink:true,scrollback:750,allowProposedApi:false,
         theme:{background:'#141c19',foreground:'#e3eae5',cursor:'#a4d5b3'},linkHandler:{activate(){}}});
-      fit=new FitAddon();term.loadAddon(fit);term.open(screen);term.onData(send);
+      fit=new FitAddon();term.loadAddon(fit);term.open(screen);
+      term.onData(data=>{
+        if(ctrlArmed){setCtrl(false);send(applyCtrlModifier(data));}
+        else send(data);
+      });
       new ResizeObserver(resize).observe(screen);
     }
     term.reset();term.clear();fit.fit();status.textContent='连接中…';end.disabled=true;
@@ -92,7 +109,22 @@ export function terminalPanel({api,project,onReturn,report}){
     if(changed && selected && (changed===selected.path || selected.path.startsWith(changed+'/')))void onReturn().catch(report);
   });
   for(const b of dialog.querySelectorAll('[data-key]')){
-    b.onpointerdown=e=>e.preventDefault();b.onclick=()=>{send(keys[b.dataset.key]);term?.focus();};
+    b.onpointerdown=e=>e.preventDefault();b.onclick=()=>{setCtrl(false);send(keys[b.dataset.key]);term?.focus();};
+  }
+  if(ctrlBtn){
+    ctrlBtn.onpointerdown=e=>e.preventDefault();
+    ctrlBtn.onclick=()=>{setCtrl(!ctrlArmed);term?.focus();};
+  }
+  const pasteBtn=el('terminal-paste');
+  if(pasteBtn){
+    pasteBtn.onpointerdown=e=>e.preventDefault();
+    pasteBtn.onclick=async()=>{
+      try{
+        const text=await navigator.clipboard.readText();
+        if(!text){status.textContent='剪贴板为空。';return;}
+        setCtrl(false);send(text);term?.focus();status.textContent='已粘贴。';
+      }catch{status.textContent='浏览器未授权读取剪贴板，可在终端内长按粘贴。';}
+    };
   }
   end.onclick=async()=>{
     const s=active;if(!s)return;

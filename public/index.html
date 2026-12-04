@@ -37,6 +37,7 @@
           </div>
         </div>
         <div class="header-actions">
+          <button type="button" class="button button-quiet" id="git-open" aria-haspopup="dialog">改动<span id="git-badge"></span></button>
           <button type="button" class="button button-quiet" id="terminal-open" aria-haspopup="dialog">终端</button>
           <a class="button button-quiet" id="native-link" href="/?workspace=1" aria-label="打开 Papilot 工作台">工作台</a>
           <button class="button button-outline header-open" id="open-project" type="button" aria-haspopup="dialog" aria-controls="project-dialog">
@@ -79,9 +80,13 @@
             <small id="bilingual-provider" hidden></small>
             <article id="passage" class="passage" dir="auto" aria-label="当前段落"></article>
             <div class="reader-tools">
-              <div class="button-group" role="group" aria-label="阅读位置">
+              <div class="button-group" role="group" aria-label="段落跳转">
                 <button type="button" class="button button-outline" id="previous">上一段</button>
                 <button type="button" class="button button-outline" id="next">下一段</button>
+              </div>
+              <div class="button-group" role="group" aria-label="章节跳转">
+                <button type="button" class="button button-quiet" id="prev-section">‹ 上一节</button>
+                <button type="button" class="button button-quiet" id="next-section">下一节 ›</button>
               </div>
               <div class="button-group" role="group" aria-label="阅读显示">
                 <button type="button" class="button button-quiet" id="open-translator">翻译器</button>
@@ -314,6 +319,23 @@
       <div id="file-preview-code" class="preview-code" dir="ltr"></div>
       <button type="button" id="file-preview-next" class="button button-quiet preview-pager" hidden>↓ 加载下 120 行</button>
     </dialog>
+    <dialog id="git-dialog" class="project-dialog preview-dialog git-dialog" aria-labelledby="git-title">
+      <div class="dialog-header">
+        <h2 id="git-title">论文改动</h2>
+        <div class="button-group">
+          <button type="button" id="git-refresh" class="button button-quiet">刷新</button>
+          <button type="button" id="git-close" class="button button-quiet">关闭</button>
+        </div>
+      </div>
+      <p id="git-meta" class="shelf-meta"></p>
+      <p id="git-status" class="status" role="status"></p>
+      <div id="git-files" class="git-files"></div>
+      <div id="git-commit-box" class="git-commit-box" hidden>
+        <label class="visually-hidden" for="git-commit-msg">Git 提交说明</label>
+        <input id="git-commit-msg" type="text" maxlength="200" placeholder="输入提交说明，例如：润色第 4 节表述">
+        <button type="button" id="git-commit-submit" class="button button-primary">提交已选</button>
+      </div>
+    </dialog>
     <dialog id="project-dialog" class="project-dialog" aria-labelledby="project-title">
       <div class="dialog-header"><h2 id="project-title">打开论文</h2><button type="button" class="button button-quiet" id="project-close">关闭</button></div>
       <div class="dialog-fields">
@@ -349,9 +371,8 @@
       <p id="terminal-path" dir="auto"></p>
       <div id="terminal-screen" aria-label="交互式终端"></div>
       <div class="terminal-keys" role="group" aria-label="终端快捷键">
-        <button type="button" data-key="interrupt">Ctrl-C</button><button type="button" data-key="escape">Esc</button>
-        <button type="button" data-key="tab">Tab</button><button type="button" data-key="up" aria-label="上一条命令">↑</button>
-        <button type="button" data-key="down" aria-label="下一条命令">↓</button><button type="button" data-key="enter">回车</button>
+        <button type="button" data-mod="ctrl" aria-pressed="false">Ctrl</button><button type="button" data-key="interrupt">Ctrl-C</button><button type="button" data-key="escape">Esc</button><button type="button" data-key="tab">Tab</button><button type="button" id="terminal-paste">粘贴</button>
+        <button type="button" data-key="left" aria-label="向左">←</button><button type="button" data-key="up" aria-label="上一条命令">↑</button><button type="button" data-key="down" aria-label="下一条命令">↓</button><button type="button" data-key="right" aria-label="向右">→</button><button type="button" data-key="enter">回车</button>
       </div>
       <div class="terminal-footer"><output id="terminal-status" role="status"></output><button type="button" class="button button-quiet" id="terminal-end">结束会话</button></div>
     </dialog>

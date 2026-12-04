@@ -6,6 +6,7 @@ import { reviewPanel } from './review.mjs';
 import { researchPanel } from './research.mjs';
 import { readerTools } from './reader.mjs';
 import { terminalPanel } from './terminal.mjs';
+import { gitPanel } from './git.mjs';
 
 const el = id => document.getElementById(id);
 const refPanel = el('ref-panel'), refHome = refPanel.parentNode;
@@ -68,7 +69,7 @@ const chat=chatPanel({api,current,report,notice,neighbors:()=>{
   onAskError(logText){
     void chat.openWithDraft('LaTeX 编译报错，请帮我定位并给出修复建议：\n\n```\n'+logText.slice(0,3000)+'\n```').catch(report);
   }});
-const review=reviewPanel({api,project:()=>paper?.project.id,current,onApplied:()=>reload(),notice,report,
+const review=reviewPanel({api,project:()=>paper?.project.id,current,onApplied:async()=>{await reload();void git.refreshBadge();},notice,report,
   onDraft(target,value){
     const now=current();
     if(now.projectId!==target.projectId || now.revision!==target.revision || now.file!==target.file || now.entry.start!==target.entry.start)
@@ -81,7 +82,9 @@ const terminal=terminalPanel({api,project:()=>paper?.project,report,onReturn:asy
   if(view==='read')await reload();
   if(view==='research')await research.open();
   if(view==='pdf')await pdf.open();
+  void git.refreshBadge();
 }});
+const git=gitPanel({api,project:()=>paper?.project,onChanged:async()=>{await reload();void git.refreshBadge();},report,notice});
 const research=researchPanel({api,project:()=>paper?.project,terminal:terminal.open,report});
 const nav=Array.from(document.querySelectorAll('[data-view]'));
 const guard=fn=>(...args)=>{Promise.resolve().then(()=>fn(...args)).catch(report);};
@@ -136,6 +139,36 @@ function mark() {
     else link.removeAttribute('aria-current');
   }
   el('previous').disabled=index===0;el('next').disabled=index===paper.blocks.length-1;
+  const secIdx=paper.sections.indexOf(b.section);
+  const prevSec=el('prev-section'), nextSec=el('next-section');
+  prevSec.disabled=secIdx<=0;
+  prevSec.title=secIdx>0?'上一节：'+paper.sections[secIdx-1].title:'已是第一节';
+  nextSec.disabled=secIdx<0 || secIdx>=paper.sections.length-1;
+  nextSec.title=secIdx>=0 && secIdx<paper.sections.length-1?'下一节：'+paper.sections[secIdx+1].title:'已是最后一节';
+}
+function savedDraftFor(b){
+  if(!paper || !b)return false;
+  const key=draftKey(b);
+  const found=saved(key,sessionStorage)||saved(key);
+  return Boolean(found && found.value!==found.base);
+}
+function refreshDraftBadges(){
+  if(!paper)return;
+  for(const row of el('passage').querySelectorAll('.reading-block')){
+    const b=paper.blocks[Number(row.dataset.block)];
+    const has=savedDraftFor(b);
+    row.classList.toggle('has-draft',has);
+    const existing=row.querySelector('.reading-draft-tag');
+    if(has && !existing && (!editing || b.index!==index)){
+      const tag=document.createElement('button');tag.type='button';tag.className='reading-draft-tag';tag.textContent='未保存草稿';
+      tag.onclick=e=>{e.stopPropagation();if(editing && index!==b.index)closeEdit();move(b.index,false);openEdit();};
+      row.append(tag);
+    }else if((!has || (editing && b.index===index)) && existing)existing.remove();
+  }
+  const buttons=Array.from(el('outline').children);
+  paper.sections.forEach((s,i)=>{
+    if(buttons[i])buttons[i].dataset.draft=String(s.blocks.some(savedDraftFor));
+  });
 }
 function drawSection() {
   closeRef();const fragment=document.createDocumentFragment();
@@ -144,7 +177,7 @@ function drawSection() {
     const content=document.createElement('div');content.className='reading-content';row.tabIndex=0;
     renderBlock(b,paper,content);row.append(content);fragment.append(row);
   }
-  el('passage').replaceChildren(fragment);mark();reader.mount();
+  el('passage').replaceChildren(fragment);mark();reader.mount();refreshDraftBadges();
 }
 function move(i,scroll=true) {
   if(saving || !paper || !paper.blocks[i])return;
@@ -182,6 +215,7 @@ function outline(open) {
 function drawOutline() {
   el('outline').replaceChildren(...paper.sections.map(s=>{
     const b=document.createElement('button');b.type='button';b.textContent=s.title;b.dataset.first=s.first;
+    b.dataset.draft=String(s.blocks.some(savedDraftFor));
     if(s.heading?.level>1)b.style.paddingInlineStart='1.5rem';
     b.onclick=guard(async()=>{outline(false);await switchView('read');move(s.first);});
     return b;
@@ -253,7 +287,7 @@ function openEdit(){
     if(same.length===1)found=same[0];
   }
   draft=found || {base:b.raw,value:b.raw,revision:src.revision,file:b.file,start:b.start,end:b.end,key};
-  editing=true;lastEditRange=null;sourceMode=b.kind!=='paragraph';selection='';reader.clearSelection();putEditor();paintEditor();showActions(false);
+  editing=true;lastEditRange=null;sourceMode=b.kind!=='paragraph';selection='';reader.clearSelection();putEditor();paintEditor();showActions(false);refreshDraftBadges();
   conflict.hidden=true;
   if(draft.base!==b.raw && draft.value!==draft.base)showConflict(b.raw,src.revision,b.start,b.end);
   el(sourceMode?'source':'edit-prose').focus({preventScroll:true});
@@ -272,7 +306,7 @@ function closeEdit(remember=true){
   if(remember)keepDraft();editing=false;readProse=null;review.stop();
   const panel=el('pane-edit');panel.hidden=true;el('editor-home').append(panel);
   const content=activeBlock()?.querySelector('.reading-content');if(content)content.hidden=false;
-  draft=null;showActions(true);
+  draft=null;showActions(true);refreshDraftBadges();
 }
 function editButtons() {
   const changed=Boolean(draft && draft.value!==draft.base);
@@ -286,7 +320,7 @@ function keepDraft() {
     if(draft.value===draft.base)storage.removeItem(draft.key);
     else storage.setItem(draft.key,JSON.stringify(draft));
   }
-  editButtons();
+  editButtons();refreshDraftBadges();
 }
 function showConflict(latest,revision,start,end) {
   conflict.hidden=false;conflict.replaceChildren();el('pane-edit').insertBefore(conflict,el('save').parentElement);
@@ -324,7 +358,7 @@ async function save() {
     }
     closeEdit(false);
     await reload({file:b.file,line:b.line,raw:editDraft.value});
-    await switchView('read');notice('已保存到 '+b.file+'。');void api(paper.base+'/manuscript?document='+encodeURIComponent(paper.main),{}).catch(report);
+    await switchView('read');notice('已保存到 '+b.file+'。');void git.refreshBadge();void api(paper.base+'/manuscript?document='+encodeURIComponent(paper.main),{}).catch(report);
   } finally {saving=false;el('pane-edit').inert=false;editButtons();}
 }
 el('source').oninput=el('edit-prose').oninput=keepDraft;
@@ -400,7 +434,7 @@ async function reload(anchor) {
 async function choose(id) {
   const chosen=projects.find(p=>p.id===id);if(!chosen)return;
   const n=++generation;clear();notice('正在打开论文…');
-  if(editing)closeEdit();reader.reset();chat.reset();showActions(false);review.reset();pdf.reset();research.reset();terminal.reset();closeRef();draft=null;selection='';
+  if(editing)closeEdit();reader.reset();chat.reset();showActions(false);review.reset();pdf.reset();research.reset();terminal.reset();git.reset();closeRef();draft=null;selection='';
   el('manuscript').inert=true;el('outline-panel').inert=true;
   let loaded;
   try{loaded=await loadPaper(api,chosen);}
@@ -410,7 +444,7 @@ async function choose(id) {
   paper=loaded;index=closestBlock(paper,saved('paper-mobile:place:'+id));view='read';readingScroll=0;
   localStorage.setItem('paper-mobile:project',id);el('project').value=id;
   localStorage.setItem('papilot:project',id);
-  chat.loadProject();drawOutline();drawSection();void reader.load().catch(report);await switchView('read');window.scrollTo(0,0);
+  chat.loadProject();drawOutline();drawSection();void reader.load().catch(report);void git.refreshBadge();await switchView('read');window.scrollTo(0,0);
   if(paper.warnings.length)notice(paper.warnings.join(' · '));
 }
 async function projectMenu(value) {
@@ -478,6 +512,17 @@ async function switchView(next) {
 for(const b of nav)b.onclick=guard(()=>switchView(b.dataset.view));
 el('show-pdf').onclick=guard(()=>switchView('pdf'));
 el('previous').onclick=()=>move(index-1);el('next').onclick=()=>move(index+1);
+el('prev-section').onclick=()=>{
+  if(!paper)return;
+  const i=paper.sections.indexOf(currentEntry().section);
+  if(i>0){move(paper.sections[i-1].first,false);window.scrollTo({top:0,behavior:'smooth'});}
+};
+el('next-section').onclick=()=>{
+  if(!paper)return;
+  const i=paper.sections.indexOf(currentEntry().section);
+  if(i>=0 && i<paper.sections.length-1){move(paper.sections[i+1].first,false);window.scrollTo({top:0,behavior:'smooth'});}
+};
+window.addEventListener('beforeunload',e=>{if(editing && draft && draft.value!==draft.base){e.preventDefault();e.returnValue='';}});
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden && paper && view==='read' && !editing && !document.querySelector('dialog[open]'))void reload().catch(report);
 });

@@ -37,6 +37,9 @@ input[type=range] { padding:0; border:0; height:1.2rem; }
 .note-entry p { margin:.4rem 0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .note-entry small { font: .75rem var(--mono); color:var(--subtle); }
 .reading-note-tag { font:550 .78rem var(--ui); border:1px solid var(--line); background:var(--surface); color:var(--accent); padding:.3rem .5rem; border-radius:.35rem; }
+.reading-draft-tag { font:550 .78rem var(--ui); border:1px solid var(--accent); background:var(--tint); color:var(--accent); padding:.26rem .5rem; border-radius:.35rem; margin-inline-start:.35rem; }
+.reading-block.has-draft { border-inline-start-color:var(--accent); }
+.outline button[data-draft="true"]::after { content:' · 草稿'; color:var(--accent); font-size:.78em; font-weight:600; }
 ::highlight(reader-gold) { background-color:#f4ce64a8; color:#292315; }
 ::highlight(reader-mint) { background-color:#9ad8b3c9; color:#132a20; }
 ::highlight(reader-rose) { background-color:#f3adbec7; color:#3e1c26; }
