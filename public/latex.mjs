@@ -196,7 +196,7 @@ function pathArgument(text, cmd) {
 }
 
 /** Returns non-overlapping entries in source order, with exclusive end offsets. */
-export function parseFile(text, file = '') {
+export function parseFile(text, file = '', macros = null) {
   const syntax = mask(text), getLine = lineNumbers(text);
   const [begin, limit] = documentBounds(syntax);
   const entries = [];
@@ -259,7 +259,7 @@ export function parseFile(text, file = '') {
       if (arg && arg.end <= limit) {
         const label = followingLabel(syntax, arg.end);
         i = standalone('heading', i, label?.end ?? arg.end, {
-          level: headingLevels[cmd.name], title: plain(text.slice(arg.start + 1, arg.end - 1)),
+          level: headingLevels[cmd.name], title: plain(text.slice(arg.start + 1, arg.end - 1), macros),
           ...(label ? { label: label.value.trim() } : {})
         });
         continue;
@@ -289,7 +289,7 @@ export function parseFile(text, file = '') {
         const caption = (kind === 'table' || kind === 'figure') && findCommand(syntax, 'caption', env.end, end);
         i = standalone(kind, i, trailing?.end ?? end, {
           environment: name, ...(label ? { label: label.value.trim() } : {}),
-          ...(caption ? { title: plain(text.slice(caption.arg.start + 1, caption.arg.end - 1)) } : {})
+          ...(caption ? { title: plain(text.slice(caption.arg.start + 1, caption.arg.end - 1), macros) } : {})
         });
         continue;
       }
@@ -303,8 +303,112 @@ export function parseFile(text, file = '') {
 
 const accents = { "'": '\u0301', '"': '\u0308', '^': '\u0302', '~': '\u0303', '=': '\u0304', '.': '\u0307', c: '\u0327', v: '\u030c', H: '\u030b', k: '\u0328', u: '\u0306', r: '\u030a' };
 accents[String.fromCharCode(96)] = '\u0300';
-const literalCommands = { '&': '&', '%': '%', '#': '#', '$': '$', '_': '_', '{': '{', '}': '}', '~': '~', ' ': ' ', ',': '\u2009', ';': ' ', ':': ' ', '!': '', '/': '', ldots: '…', dots: '…', textemdash: '—', textendash: '–', textasciitilde: '~', textbackslash: '\\', LaTeX: 'LaTeX', TeX: 'TeX', ae: 'æ', AE: 'Æ', oe: 'œ', OE: 'Œ', ss: 'ß', aa: 'å', AA: 'Å', o: 'ø', O: 'Ø', l: 'ł', L: 'Ł', i: 'ı', j: 'ȷ' };
-const styles = { emph: 'em', textit: 'em', textsl: 'em', textbf: 'strong', texttt: 'code', underline: 'u', textsuperscript: 'sup', textsubscript: 'sub', textrm: 'span', textsf: 'span', textnormal: 'span', mbox: 'span' };
+const literalCommands = { '&': '&', '%': '%', '#': '#', '$': '$', '_': '_', '{': '{', '}': '}', '~': '~', ' ': ' ', ',': '\u2009', ';': ' ', ':': ' ', '!': '', '/': '', ldots: '…', dots: '…', textemdash: '—', textendash: '–', textasciitilde: '~', textbackslash: '\\', LaTeX: 'LaTeX', TeX: 'TeX', S: '§', P: '¶', dag: '†', ddag: '‡', copyright: '©', checkmark: '✓', ae: 'æ', AE: 'Æ', oe: 'œ', OE: 'Œ', ss: 'ß', aa: 'å', AA: 'Å', o: 'ø', O: 'Ø', l: 'ł', L: 'Ł', i: 'ı', j: 'ȷ' };
+const styles = { emph: 'em', textit: 'em', textsl: 'em', textbf: 'strong', texttt: 'code', textsc: 'span', underline: 'u', textsuperscript: 'sup', textsubscript: 'sub', textrm: 'span', textsf: 'span', textnormal: 'span', mbox: 'span', text: 'span' };
+const ignoredSwitches = new Set(['noindent', 'indent', 'ignorespaces', 'protect', 'leavevmode', 'centering', 'raggedright', 'raggedleft', 'tiny', 'scriptsize', 'footnotesize', 'small', 'normalsize', 'large', 'Large', 'LARGE', 'huge', 'Huge', 'bfseries', 'itshape', 'rmfamily', 'sffamily', 'ttfamily', 'scshape', 'normalfont', 'hfill', 'vfill', 'smallskip', 'medskip', 'bigskip', 'xspace']);
+const protectedMacros = new Set(['begin', 'end', 'ref', 'eqref', 'pageref', 'autoref', 'cref', 'Cref', 'cite', 'citep', 'citet', 'label', 'caption', 'input', 'include', 'section', 'subsection', 'subsubsection', 'paragraph', 'subparagraph', 'part', 'chapter', 'textbf', 'emph', 'textit', 'texttt', 'textsc', 'url', 'href', 'footnote', 'item', 'includegraphics', 'multicolumn', 'multirow', 'title', 'author', 'date', 'maketitle', 'newcommand', 'renewcommand', 'providecommand', 'DeclareRobustCommand', 'def', 'textcolor', 'color', 'verb']);
+
+function stripTeXComments(value) {
+  return value.replace(/(?<!\\)%[^\r\n]*/g, '');
+}
+
+function macroNameAt(text, syntax, pos) {
+  pos = spaces(syntax, pos);
+  if (syntax[pos] === '{') {
+    const g = group(syntax, pos);
+    if (!g) return null;
+    const inner = text.slice(g.start + 1, g.end - 1).trim();
+    const m = /^\\([A-Za-z]+)$/.exec(inner);
+    return m ? { name: m[1], end: g.end } : null;
+  }
+  if (syntax[pos] === '\\') {
+    const c = command(syntax, pos);
+    return /^[A-Za-z]+$/.test(c.name) ? { name: c.name, end: c.end } : null;
+  }
+  return null;
+}
+
+function consumeMacroDef(text, syntax, cmd) {
+  let pos = cmd.end;
+  if (syntax[pos] === '*') pos++;
+  const target = macroNameAt(text, syntax, pos);
+  if (!target) return null;
+  pos = target.end;
+  let argc = 0, defaultArg = null;
+  const opt1 = group(syntax, pos, '[');
+  if (opt1 && /^\s*[0-9]\s*$/.test(opt1.value)) {
+    argc = Number(opt1.value.trim());
+    pos = opt1.end;
+    const opt2 = group(syntax, pos, '[');
+    if (opt2 && argc >= 1) {
+      defaultArg = text.slice(opt2.start + 1, opt2.end - 1);
+      pos = opt2.end;
+    }
+  }
+  const body = group(syntax, pos);
+  if (!body) return null;
+  return { name: target.name, argc, defaultArg, body: stripTeXComments(text.slice(body.start + 1, body.end - 1)), end: body.end };
+}
+
+export function parseMacros(text, existing = new Map()) {
+  const macros = existing instanceof Map ? existing : new Map();
+  const syntax = mask(text);
+  const branchStack = [];
+  for (let i = 0; i < syntax.length;) {
+    if (syntax[i] !== '\\') { i++; continue; }
+    const cmd = command(syntax, i);
+    i = cmd.end;
+    if (/^if[A-Za-z]+$/.test(cmd.name) && cmd.name !== 'iff') {
+      branchStack.push(false);
+      continue;
+    }
+    if (cmd.name === 'else') {
+      if (branchStack.length) branchStack[branchStack.length - 1] = true;
+      continue;
+    }
+    if (cmd.name === 'fi') {
+      branchStack.pop();
+      continue;
+    }
+    if (!['newcommand', 'renewcommand', 'providecommand', 'DeclareRobustCommand'].includes(cmd.name)) continue;
+    const def = consumeMacroDef(text, syntax, cmd);
+    if (!def) continue;
+    i = def.end;
+    if (protectedMacros.has(def.name)) continue;
+    const inElse = branchStack.some(Boolean);
+    if (inElse && macros.has(def.name)) continue;
+    if (cmd.name === 'providecommand' && macros.has(def.name)) continue;
+    macros.set(def.name, { argc: def.argc, defaultArg: def.defaultArg, body: def.body });
+  }
+  return macros;
+}
+
+function expandMacro(macro, text, syntax, cmd) {
+  let pos = cmd.end;
+  const args = [];
+  if (macro.argc > 0) {
+    let needed = macro.argc;
+    if (macro.defaultArg !== null) {
+      const opt = group(syntax, pos, '[');
+      if (opt) { args.push(text.slice(opt.start + 1, opt.end - 1)); pos = opt.end; }
+      else args.push(macro.defaultArg);
+      needed--;
+    }
+    for (let k = 0; k < needed; k++) {
+      const g = group(syntax, pos);
+      if (!g) return null;
+      args.push(text.slice(g.start + 1, g.end - 1));
+      pos = g.end;
+    }
+  }
+  let expanded = macro.body.replace(/#([1-9])/g, (_, idx) => args[Number(idx) - 1] ?? '');
+  if (/\\xspace\b\s*$/.test(expanded)) {
+    const nextChar = text[pos];
+    const needsSpace = Boolean(nextChar && /[A-Za-z0-9\u4e00-\u9fff]/.test(nextChar));
+    expanded = expanded.replace(/\\xspace\b\s*$/, needsSpace ? ' ' : '');
+  }
+  return { expanded, end: pos };
+}
 
 function accent(text, cmd) {
   if (!Object.hasOwn(accents, cmd.name)) return null;
@@ -318,20 +422,37 @@ function accent(text, cmd) {
   return { text: (letter + accents[cmd.name]).normalize('NFC'), end: arg?.end ?? start + letter.length };
 }
 
-// Plain display text for headings and bibliography fields. Unknown commands
+// Plain display text for headings, search, and bibliography fields. Unknown commands
 // keep their arguments, so readers can still identify custom manuscript macros.
-function plain(value) {
+export function plain(value, macros = null, depth = 0) {
+  if (depth > 8) return value;
+  const syntax = mask(value);
   const out = [];
   for (let i = 0; i < value.length;) {
     const char = value[i];
     if (char === '\\') {
-      const cmd = command(value, i), arg = argumentsAfter(value, cmd).arg;
+      const cmd = command(value, i), args = argumentsAfter(syntax, cmd), arg = args.arg;
       const mark = accent(value, cmd);
       if (mark) { out.push(mark.text); i = mark.end; continue; }
-      if (Object.hasOwn(literalCommands, cmd.name)) out.push(literalCommands[cmd.name]);
-      else if (Object.hasOwn(styles, cmd.name) && arg) { out.push(plain(arg.value)); i = arg.end; continue; }
-      else if (arg) { out.push(value.slice(i, arg.end)); i = arg.end; continue; }
-      else out.push(value.slice(i, cmd.end));
+      if (['newcommand', 'renewcommand', 'providecommand', 'DeclareRobustCommand'].includes(cmd.name)) {
+        const def = consumeMacroDef(value, syntax, cmd);
+        if (def) { i = def.end; continue; }
+      }
+      if (cmd.name === 'textcolor' || cmd.name === 'colorbox') {
+        const body = arg && group(syntax, arg.end);
+        if (body) { out.push(plain(value.slice(body.start + 1, body.end - 1), macros, depth + 1)); i = body.end; continue; }
+      }
+      if (cmd.name === 'color' && arg) { i = arg.end; continue; }
+      if (ignoredSwitches.has(cmd.name)) { i = cmd.end; continue; }
+      if (Object.hasOwn(literalCommands, cmd.name)) { out.push(literalCommands[cmd.name]); i = cmd.end; continue; }
+      if (Object.hasOwn(styles, cmd.name) && arg) { out.push(plain(value.slice(arg.start + 1, arg.end - 1), macros, depth + 1)); i = arg.end; continue; }
+      const macro = macros?.get?.(cmd.name);
+      if (macro) {
+        const exp = expandMacro(macro, value, syntax, cmd);
+        if (exp) { out.push(plain(exp.expanded, macros, depth + 1)); i = exp.end; continue; }
+      }
+      if (arg) { out.push(value.slice(i, arg.end)); i = arg.end; continue; }
+      out.push(value.slice(i, cmd.end));
       i = cmd.end;
     } else if (char === '%') {
       while (i < value.length && !isNewline(value[i])) i++;
@@ -553,9 +674,18 @@ function inline(parent, text, context, depth = 0, offset = null) {
       renderKeys(parent, cmd, args, context); i = arg.end; continue;
     }
     if (arg && Object.hasOwn(styles, cmd.name)) {
-      const node = child(parent, styles[cmd.name]);
+      const node = child(parent, styles[cmd.name], cmd.name === 'textsc' ? 'tex-sc' : '');
       inline(node, argument, context, depth + 1, offset===null?null:offset+arg.start+1); i = arg.end; continue;
     }
+    if (['newcommand', 'renewcommand', 'providecommand', 'DeclareRobustCommand'].includes(cmd.name)) {
+      const def = consumeMacroDef(text, syntax, cmd);
+      if (def) { i = def.end; continue; }
+    }
+    if ((cmd.name === 'textcolor' || cmd.name === 'colorbox') && arg) {
+      const body = group(syntax, arg.end);
+      if (body) { inline(parent, text.slice(body.start + 1, body.end - 1), context, depth + 1, offset===null?null:offset+body.start+1); i = body.end; continue; }
+    }
+    if (cmd.name === 'color' && arg) { i = arg.end; continue; }
     if (arg && cmd.name === 'footnote') {
       const note = parent.ownerDocument.createElement('span');
       const toggle = child(parent, 'button', 'tex-footnote');
@@ -579,10 +709,15 @@ function inline(parent, text, context, depth = 0, offset = null) {
     if (['\\', 'newline', 'linebreak'].includes(cmd.name)) {
       child(parent, 'br'); i = args.options.at(-1)?.end ?? cmd.end; continue;
     }
-    if (['noindent', 'indent', 'ignorespaces', 'protect', 'leavevmode'].includes(cmd.name)) { i = cmd.end; continue; }
+    if (ignoredSwitches.has(cmd.name)) { i = cmd.end; continue; }
     const mark = accent(text, cmd);
     if (mark) { parent.append(mark.text); i = mark.end; continue; }
     if (Object.hasOwn(literalCommands, cmd.name)) { parent.append(literalCommands[cmd.name]); i = cmd.end; continue; }
+    const macro = context.macros?.get?.(cmd.name);
+    if (macro && depth < 12) {
+      const exp = expandMacro(macro, text, syntax, cmd);
+      if (exp) { inline(parent, exp.expanded, context, depth + 1, null); i = exp.end; continue; }
+    }
     i = unknownCommand(parent, text, i, cmd.end);
   }
 }
@@ -721,6 +856,13 @@ function renderTable(parent, entry, context) {
         const arg = align && group(raw, align.end);
         if (arg?.end === raw.length && /^\d+$/.test(span.value) && Number(span.value) > 0) {
           cell.colSpan = Number(span.value); value = arg.value;
+        }
+      } else if (raw.startsWith('\\multirow')) {
+        const span = group(raw, '\\multirow'.length);
+        const width = span && group(raw, span.end);
+        const arg = width && group(raw, width.end);
+        if (arg && /^\d+$/.test(span.value.trim()) && Number(span.value.trim()) > 0) {
+          cell.rowSpan = Number(span.value.trim()); value = arg.value;
         }
       }
       inline(cell, value, context);

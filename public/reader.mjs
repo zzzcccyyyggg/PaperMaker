@@ -64,6 +64,13 @@ export function readerTools({api,paper,entry,move,replace,notice,report}) {
     el('size-value').value=p.size+' px';el('reading-size').value=p.size;el('size-up').disabled=p.size>=36;el('size-down').disabled=p.size<=14;
     el('reading-font').value=p.font;el('reading-leading').value=p.leading;el('reader-layout').value=p.layout;el('auto-translate').checked=p.automatic;
     el('reading-provider').value=p.provider;
+    const biBtn=el('bilingual-toggle');
+    if(biBtn){
+      const on=p.layout!=='off';
+      biBtn.setAttribute('aria-pressed',String(on));
+      biBtn.title=on?'点击关闭双语对照':'点击开启双语对照';
+    }
+    if(p.layout!=='off')localStorage.setItem('paper-mobile:last-bilingual',p.layout);
     updateBilingualProvider();
     el('provider-hint').textContent=p.provider==='local'?'划词和双语正文在论文机上翻译。':'划词和双语正文的选文会发送到 '+providers[p.provider]+'。';
     if(p.provider==='google')el('provider-hint').textContent+='Google 限流时，自动用已连接的 DeepL 免费 API 翻译。';
@@ -78,6 +85,11 @@ export function readerTools({api,paper,entry,move,replace,notice,report}) {
   function change(key,value){prefs[key]=value;applyPrefs();if(key==='layout' || key==='provider')settingsDirty=true;}
   colorBtns(el('paper-tones'),tones,k=>change('tone',k));
   el('reader-settings').onclick=()=>show(el('appearance'));
+  el('bilingual-toggle').onclick=()=>{
+    const preferred=localStorage.getItem('paper-mobile:last-bilingual');
+    const target=prefs.layout==='off'?(preferred==='en'?'en':'zh'):'off';
+    prefs.layout=target;applyPrefs();settingsDirty=false;redraw();
+  };
   el('reading-size').oninput=e=>change('size',Number(e.target.value));
   el('size-down').onclick=()=>change('size',Math.max(14,prefs.size-1));el('size-up').onclick=()=>change('size',Math.min(36,prefs.size+1));
   for(const [field,key] of [['reading-font','font'],['reading-leading','leading'],['reader-layout','layout'],['reading-provider','provider']])el(field).onchange=e=>change(key,e.target.value);

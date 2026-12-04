@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { copyPaper, sessionProject } from '../lib/projects.mjs';
-import { loadPaper, evidenceFor, closestBlock } from '../public/paper.mjs';
+import { loadPaper, evidenceFor, closestBlock, searchPaperBlocks } from '../public/paper.mjs';
 
 test('an imported copy owns its edits and keeps the original CLI working directory', async t => {
   const base=await fs.mkdtemp(path.join(os.tmpdir(),'paper-mobile-copy-'));
@@ -45,4 +45,9 @@ test('the reader follows the selected document, resolves references, and recover
   assert.match(evidenceFor(paper,first),/Sample note/);
   assert.equal(closestBlock(paper,{file:table.file,raw:table.raw,line:12}),1);
   assert.equal(paper.sources.has('unrelated.tex'),false);
+  const found = searchPaperBlocks(paper, 'Unit test');
+  assert.equal(found.total, 1);
+  assert.equal(found.hits[0].index, 1);
+  assert.equal(searchPaperBlocks(paper, 's/first.tex tab:t').total, 1);
+  assert.equal(searchPaperBlocks(paper, 'nonexistent-token').total, 0);
 });

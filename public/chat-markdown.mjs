@@ -807,12 +807,21 @@ function renderBlocks(host, blocks, options) {
     } else if (block.type === 'code') {
       const wrap = doc.createElement('div');
       wrap.className = 'md-code';
-      if (block.lang) {
-        const bar = doc.createElement('div');
-        bar.className = 'md-code-lang';
-        bar.textContent = block.lang;
-        wrap.append(bar);
+      const bar = doc.createElement('div');
+      bar.className = 'md-code-bar';
+      const lang = doc.createElement('span');
+      lang.className = 'md-code-lang';
+      lang.textContent = block.lang || 'code';
+      bar.append(lang);
+      if (options.onCopy) {
+        const copyBtn = doc.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'md-copy-btn';
+        copyBtn.textContent = '复制';
+        copyBtn.onclick = () => options.onCopy(block.text, copyBtn);
+        bar.append(copyBtn);
       }
+      wrap.append(bar);
       const pre = doc.createElement('pre');
       const code = doc.createElement('code');
       code.textContent = block.text;

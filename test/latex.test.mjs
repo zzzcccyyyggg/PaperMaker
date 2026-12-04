@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseBibliography, parseFile } from '../public/latex.mjs';
+import { parseBibliography, parseFile, parseMacros, plain } from '../public/latex.mjs';
 
 test('document bounds, source offsets and line numbers survive CRLF, comments and Unicode', () => {
   const lines = [
@@ -68,4 +68,31 @@ test('display labels survive source mapping and explicit comment environments ar
   assert.equal(blocks[1].label, 'eq:q');
   assert.equal(blocks[1].raw, '\\[q=4\\]\\label{eq:q}');
   assert.equal(blocks[2].raw, 'After.');
+});
+
+test('custom macros expand in headings and plain text while preserving built-ins and if/else precedence', () => {
+  const doc = [
+    '\\documentclass{article}',
+    '\\ifshowcomments',
+    '  \\newcommand{\\CommentA}[2]{\\textit{\\textbf{\\textcolor{red}{#1}}: #2}}',
+    '  \\newcommand{\\ZM}[1]{\\CommentA{JZM}{#1}}',
+    '\\else',
+    '  \\newcommand{\\ZM}[1]{}',
+    '\\fi',
+    '\\renewcommand{\\textbf}[1]{NOPE}',
+    '\\begin{document}',
+    '\\newcommand{\\sysname}{\\textsc{COLSO}\\xspace}',
+    '\\section{\\sysname Overview in \\S 3}',
+    'We present \\sysname, which beats baselines. \\sysname finds bugs. \\ZM{check wording}',
+    '\\end{document}',
+  ].join('\n');
+  const macros = parseMacros(doc);
+  assert.equal(macros.has('sysname'), true);
+  assert.equal(macros.has('ZM'), true);
+  assert.equal(macros.has('textbf'), false);
+  const blocks = parseFile(doc, 'main.tex', macros);
+  const heading = blocks.find(b => b.kind === 'heading');
+  assert.equal(heading.title, 'COLSO Overview in § 3');
+  const para = blocks.find(b => b.kind === 'paragraph' && b.raw.includes('We present'));
+  assert.equal(plain(para.raw, macros), 'We present COLSO, which beats baselines. COLSO finds bugs. JZM: check wording');
 });

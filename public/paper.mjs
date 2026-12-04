@@ -1,4 +1,4 @@
-import { parseFile, parseBibliography } from './latex.mjs';
+import { parseFile, parseBibliography, parseMacros, plain } from './latex.mjs';
 
 function dirname(file) { return file.slice(0, Math.max(0, file.lastIndexOf('/'))); }
 function normalized(dir, file) {
@@ -16,7 +16,7 @@ export async function loadPaper(api, project) {
   const main = listing.document || listing.files.find(f => f.root)?.path;
   if (!main) throw new Error('找不到主 .tex 文件，请在工作台选择要编译的文档。');
   const paths = new Set(listing.files.map(f => f.path));
-  const sources = new Map(), bibs = new Set(), entries = [], warnings = [], graphicDirs=new Set();
+  const sources = new Map(), bibs = new Set(), entries = [], warnings = [], graphicDirs=new Set(), macros = new Map();
   function resolve(current, input, extension) {
     const file = input.trim().replace(/^["']|["']$/g, '');
     for (const dir of [dirname(main), dirname(current)]) {
@@ -33,6 +33,7 @@ export async function loadPaper(api, project) {
   async function visit(file, ancestors) {
     if (ancestors.has(file)) { warnings.push('循环引用 ' + file); return; }
     const {text} = await read(file);
+    parseMacros(text, macros);
     const visible = text.replace(/(?<!\\)%[^\n]*/g, '');
     for(const list of visible.matchAll(/\\graphicspath\s*\{((?:\s*\{[^}]*\})+)\s*\}/g)){
       for(const m of list[1].matchAll(/\{([^}]+)\}/g))graphicDirs.add(normalized(dirname(main),m[1]));
@@ -41,13 +42,14 @@ export async function loadPaper(api, project) {
       for (const ref of m[1].split(',')) { const b = resolve(file, ref, '.bib'); if (b) bibs.add(b); }
     }
     const lineage = new Set(ancestors).add(file);
-    for (const block of parseFile(text, file)) {
+    for (const block of parseFile(text, file, macros)) {
       if (block.kind === 'include') {
         const next = resolve(file, block.path, '.tex');
         if (next) await visit(next, lineage); else warnings.push('未找到 ' + block.path);
       } else if (!/^(?:\s*\\(?:maketitle|tableofcontents|bibliographystyle\s*\{[^}]*}|bibliography\s*\{[^}]*})\s*)+$/.test(block.raw)) entries.push(block);
     }
   }
+  parseMacros((await read(main)).text, macros);
   await visit(main,new Set());
   const bibliography = new Map();
   for (const bib of bibs) {
@@ -82,7 +84,35 @@ export async function loadPaper(api, project) {
     }
     return null;
   }
-  return {project,main,base,sources,blocks,sections:sections.filter(s=>s.first<blocks.length),labels,bibliography,warnings,figureUrl};
+  return {project,main,base,sources,blocks,sections:sections.filter(s=>s.first<blocks.length),labels,bibliography,warnings,figureUrl,macros};
+}
+
+export function searchPaperBlocks(paper, query, limit = 50) {
+  const terms = String(query || '').trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  if (!paper?.blocks?.length || !terms.length) return { total: 0, terms: [], hits: [] };
+  const hits = [];
+  let total = 0;
+  for (const block of paper.blocks) {
+    if (block._plain === undefined) block._plain = plain(block.raw, paper.macros);
+    const readable = block._plain || block.title || block.raw;
+    const haystack = [readable, block.title, block.section?.title, block.file, block.raw].filter(Boolean).join('\n').toLocaleLowerCase();
+    if (!terms.every(t => haystack.includes(t))) continue;
+    total++;
+    if (hits.length >= limit) continue;
+    const lowerRead = readable.toLocaleLowerCase();
+    let idx = -1;
+    for (const t of terms) {
+      const at = lowerRead.indexOf(t);
+      if (at >= 0 && (idx < 0 || at < idx)) idx = at;
+    }
+    const sourceText = idx >= 0 ? readable : block.raw;
+    const pos = idx >= 0 ? idx : Math.max(0, block.raw.toLocaleLowerCase().indexOf(terms[0]));
+    const start = Math.max(0, pos - 42);
+    const end = Math.min(sourceText.length, start + 140);
+    const snippet = (start > 0 ? '…' : '') + sourceText.slice(start, end).replace(/\s+/g, ' ').trim() + (end < sourceText.length ? '…' : '');
+    hits.push({ index: block.index, file: block.file, line: block.line, section: block.section?.title || '正文', snippet });
+  }
+  return { total, terms, hits };
 }
 
 export function closestBlock(paper, old) {

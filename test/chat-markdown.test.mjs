@@ -8,6 +8,7 @@ import {
   renderMarkdown,
   shortenFilePath,
 } from '../public/chat-markdown.mjs';
+import { wordDiff } from '../public/review.mjs';
 
 function fakeDocument() {
   class Node {
@@ -178,4 +179,33 @@ test('renders AGY Markdown cleanly without exposing raw file:/// paths and wires
   assert.equal(clicked[0].info.path, '/home/zzzccc/BASS/COLSO-Artifact/pmbdetector/workflow/info_task.py');
   assert.equal(clicked[0].info.line, 83);
   assert.equal(clicked[0].info.endLine, 96);
+
+  const copied = [];
+  const codeRoot = doc.createElement('div');
+  renderMarkdown(codeRoot, '```bash\necho hello\n```', {
+    doc,
+    onCopy: (text) => copied.push(text),
+  });
+  const copyBtns = codeRoot.findAll(n => n.tagName === 'BUTTON' && n.className === 'md-copy-btn');
+  assert.equal(copyBtns.length, 1);
+  copyBtns[0].onclick();
+  assert.deepEqual(copied, ['echo hello']);
+});
+
+test('wordDiff highlights LaTeX macro, English word and CJK character edits cleanly', () => {
+  const ops = wordDiff('We evaluate \\sysname on 4 modules.', 'We systematically evaluate \\sysname on four Linux modules.');
+  assert.equal(ops.filter(o => o.type !== 'ins').map(o => o.text).join(''), 'We evaluate \\sysname on 4 modules.');
+  assert.equal(ops.filter(o => o.type !== 'del').map(o => o.text).join(''), 'We systematically evaluate \\sysname on four Linux modules.');
+  assert.ok(ops.some(o => o.type === 'del' && o.text.includes('4')));
+  assert.ok(ops.some(o => o.type === 'ins' && o.text.includes('four')));
+
+  const cjk = wordDiff('正文控制在13页以内。', '正文严格控制在13页以内。');
+  assert.deepEqual(cjk, [
+    { type: 'same', text: '正文' },
+    { type: 'ins', text: '严格' },
+    { type: 'same', text: '控制在13页以内。' },
+  ]);
+
+  const same = wordDiff('unchanged', 'unchanged');
+  assert.deepEqual(same, [{ type: 'same', text: 'unchanged' }]);
 });

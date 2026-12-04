@@ -1,7 +1,8 @@
-.reading-menu { display:flex; align-items:center; gap:.2rem; margin-left:auto; flex:none; }
+.reading-menu { display:flex; align-items:center; flex-wrap:wrap; justify-content:flex-end; gap:.15rem; margin-left:auto; flex:0 1 auto; }
 .context-line { flex-wrap:wrap; }
 .context-line .source-location { flex:1 1 6rem; }
-.reading-menu .button { min-height:2.4rem; padding-inline:.55rem; white-space:nowrap; }
+.reading-menu .button { min-height:2.4rem; padding-inline:.5rem; white-space:nowrap; }
+#bilingual-toggle[aria-pressed="true"] { background:var(--tint); border-color:var(--accent); color:var(--accent); }
 .reading-menu #notes-count:empty { display:none; }
 #notes-count { font-variant-numeric:tabular-nums; }
 .manuscript { background:var(--reader-paper,var(--surface)); }
@@ -64,8 +65,9 @@ input[type=range] { padding:0; border:0; height:1.2rem; }
 #syntax-grid .shortcut { display:grid; justify-items:start; gap:.16rem; border:1px solid var(--line); line-height:1.1; }
 #syntax-grid small { font:.72rem var(--mono); color:var(--subtle); }
 @media(max-width:48rem){
- .context-line { gap:.4rem; }
+ .context-line { gap:.35rem; }
  .context-line .source-location { order:3; flex-basis:100%; }
+ .reading-menu .button { padding-inline:.4rem; font-size:.86rem; min-height:2.3rem; }
  .reader-dialog { width:min(100%,32rem); max-height:90dvh; padding:.9rem 1rem max(1rem,env(safe-area-inset-bottom)); border-radius:.85rem .85rem 0 0; margin:auto auto 0; }
  .passage-actions { max-width:100%; gap:0; }
  .passage-actions button { padding:.25rem .48rem; min-height:2.5rem; }
@@ -104,3 +106,9 @@ input[type=range] { padding:0; border:0; height:1.2rem; }
 .translation-sites a { padding-block:.24rem; }
 
 #bilingual-provider { display:block; color:var(--subtle); font:500 .78rem var(--ui); margin-bottom:.6rem; }
+.tex-sc { font-variant-caps:small-caps; }
+#search-count { margin:0; }
+.search-results { max-height:52dvh; overflow:auto; overscroll-behavior:contain; }
+.search-hit { min-height:3.2rem; padding:.55rem .2rem; }
+.search-snippet { font-size:.9rem; line-height:1.48; color:var(--ink); overflow-wrap:anywhere; }
+.search-snippet mark { padding:0 .12em; border-radius:.2em; background:var(--tint); color:var(--accent); font-weight:600; }

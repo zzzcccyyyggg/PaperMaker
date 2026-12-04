@@ -1,5 +1,5 @@
 import { renderBlock, proseEditor } from './latex.mjs';
-import { closestBlock, evidenceFor, loadPaper } from './paper.mjs';
+import { closestBlock, evidenceFor, loadPaper, searchPaperBlocks } from './paper.mjs';
 import { chatPanel } from './chat.mjs';
 import { pdfPanel } from './pdf.mjs';
 import { reviewPanel } from './review.mjs';
@@ -179,7 +179,51 @@ function drawOutline() {
 }
 el('outline-toggle').onclick=()=>outline(!document.body.classList.contains('outline-open'));
 el('outline-close').onclick=el('outline-backdrop').onclick=()=>{outline(false);el('outline-toggle').focus();};
-document.addEventListener('keydown',e=>{if(e.key==='Escape' && document.body.classList.contains('outline-open'))outline(false);});
+const searchDialog=el('search-dialog'), searchInput=el('paper-search');
+function highlightSnippet(host,text,terms){
+  const safe=terms.filter(Boolean).map(t=>t.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
+  if(!safe.length){host.textContent=text;return;}
+  const re=new RegExp('('+safe.join('|')+')','gi');
+  let last=0;
+  for(const m of text.matchAll(re)){
+    if(m.index>last)host.append(document.createTextNode(text.slice(last,m.index)));
+    const mark=document.createElement('mark');mark.textContent=m[0];host.append(mark);
+    last=m.index+m[0].length;
+  }
+  if(last<text.length)host.append(document.createTextNode(text.slice(last)));
+}
+function runSearch(){
+  const list=el('search-results'), count=el('search-count'), q=searchInput.value;
+  list.replaceChildren();
+  if(!paper){count.textContent='请先打开一篇论文。';return;}
+  if(!q.trim()){count.textContent='输入关键词搜索全篇正文、章节、公式或文件名。';return;}
+  const {total,terms,hits}=searchPaperBlocks(paper,q,50);
+  count.textContent=total?('找到 '+total+' 处'+(total>hits.length?'（显示前 '+hits.length+' 条）':'')):'没有匹配内容。';
+  const frag=document.createDocumentFragment();
+  for(const hit of hits){
+    const btn=document.createElement('button');btn.type='button';btn.className='shelf-row search-hit';
+    const meta=document.createElement('small');meta.textContent=hit.section+' · '+hit.file+' L'+hit.line;
+    const excerpt=document.createElement('span');excerpt.className='search-snippet';excerpt.dir='auto';
+    highlightSnippet(excerpt,hit.snippet,terms);
+    btn.append(meta,excerpt);
+    btn.onclick=guard(async()=>{searchDialog.close();await switchView('read');move(hit.index,true);});
+    frag.append(btn);
+  }
+  list.append(frag);
+}
+function openSearch(){
+  if(!paper)return;
+  if(!searchDialog.open)searchDialog.showModal();
+  runSearch();
+  searchInput.focus();
+  searchInput.select();
+}
+el('reader-search').onclick=openSearch;
+searchInput.oninput=runSearch;
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape' && document.body.classList.contains('outline-open'))outline(false);
+  if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='k' && paper && !document.querySelector('dialog[open]')){e.preventDefault();openSearch();}
+});
 
 function draftKey(b) { return 'paper-mobile:draft:'+paper.project.id+':'+b.file+':'+b.line; }
 const conflict=document.createElement('div');conflict.className='draft-conflict';conflict.hidden=true;el('source').after(conflict);

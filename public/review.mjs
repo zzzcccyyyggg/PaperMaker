@@ -1,5 +1,51 @@
 const labels = { preparing:'准备工作区', idle:'等待助手', queued:'已排队', running:'正在改稿', waiting_input:'需要回复',
   building:'正在排版', reviewing:'等待审阅', interrupted:'已暂停', failed:'未完成', uncertain:'请查看会话状态' };
+
+export function wordDiff(before, after) {
+  const a = String(before ?? '').match(/\\[A-Za-z@]+|\p{Script=Han}|[A-Za-z0-9_]+|\s+|[^\s]/gu) || [];
+  const b = String(after ?? '').match(/\\[A-Za-z@]+|\p{Script=Han}|[A-Za-z0-9_]+|\s+|[^\s]/gu) || [];
+  let head = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+  const ma = a.slice(head, a.length - tail), mb = b.slice(head, b.length - tail);
+  const ops = [];
+  const push = (type, text) => {
+    if (!text) return;
+    if (ops.length && ops.at(-1).type === type) ops.at(-1).text += text;
+    else ops.push({ type, text });
+  };
+  if (head) push('same', a.slice(0, head).join(''));
+  if (!ma.length && !mb.length) {
+    // identical
+  } else if (!ma.length) {
+    push('ins', mb.join(''));
+  } else if (!mb.length) {
+    push('del', ma.join(''));
+  } else if (ma.length * mb.length > 250000) {
+    push('del', ma.join(''));
+    push('ins', mb.join(''));
+  } else {
+    const m = ma.length, n = mb.length, cols = n + 1;
+    const dp = new Uint32Array((m + 1) * cols);
+    for (let i = m - 1; i >= 0; i--) {
+      const row = i * cols, nextRow = (i + 1) * cols;
+      for (let j = n - 1; j >= 0; j--) {
+        dp[row + j] = ma[i] === mb[j] ? dp[nextRow + j + 1] + 1 : Math.max(dp[nextRow + j], dp[row + j + 1]);
+      }
+    }
+    let i = 0, j = 0;
+    while (i < m && j < n) {
+      if (ma[i] === mb[j]) { push('same', ma[i]); i++; j++; }
+      else if (dp[(i + 1) * cols + j] >= dp[i * cols + j + 1]) { push('del', ma[i]); i++; }
+      else { push('ins', mb[j]); j++; }
+    }
+    while (i < m) push('del', ma[i++]);
+    while (j < n) push('ins', mb[j++]);
+  }
+  if (tail) push('same', a.slice(a.length - tail).join(''));
+  return ops;
+}
 const button = (text, fn) => {
   const el = document.createElement('button');
   el.type = 'button'; el.className = 'button button-outline'; el.textContent = text;
@@ -45,7 +91,27 @@ export function reviewPanel({api, project, current, onApplied, onDraft, notice, 
     }else if(job.status==='done' && job.answer){
       const fenced=/^\s*\x60\x60\x60(?:latex|tex)?\s*\n([\s\S]*?)\n\x60\x60\x60\s*$/i.exec(job.answer);
       const proposal=fenced?fenced[1]:job.answer;
-      const preview=text(card,'p',proposal);preview.className='revision-proposal';preview.dir='auto';
+      const ops=wordDiff(target.entry.raw,proposal);
+      const delCount=ops.filter(o=>o.type==='del' && o.text.trim()).length;
+      const insCount=ops.filter(o=>o.type==='ins' && o.text.trim()).length;
+      const diffBox=document.createElement('div');diffBox.className='revision-proposal revision-diff';diffBox.dir='auto';
+      for(const op of ops){
+        if(op.type==='same')diffBox.append(document.createTextNode(op.text));
+        else text(diffBox,op.type,op.text);
+      }
+      const rawBox=document.createElement('p');rawBox.className='revision-proposal';rawBox.dir='auto';rawBox.textContent=proposal;rawBox.hidden=true;
+      const summary=document.createElement('div');summary.className='revision-diff-bar';
+      const meta=text(summary,'small',delCount || insCount ? '删 '+delCount+' 处 · 增 '+insCount+' 处' : '建议内容与原段相同');
+      meta.className='shelf-meta';
+      let showRaw=false;
+      const modeBtn=button('查看完整源码',()=>{
+        showRaw=!showRaw;
+        diffBox.hidden=showRaw;rawBox.hidden=!showRaw;
+        modeBtn.textContent=showRaw?'查看词级差异':'查看完整源码';
+      });
+      modeBtn.className='button button-quiet';
+      summary.append(modeBtn);
+      card.append(summary,diffBox,rawBox);
       const apply=button('放入本段草稿',()=>{
         try{onDraft(target,proposal);apply.disabled=true;apply.textContent='已放入草稿';notice('可继续编辑，或点「保存本段」写回论文。');}
         catch(e){report(e);}
