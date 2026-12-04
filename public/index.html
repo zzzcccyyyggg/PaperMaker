@@ -212,6 +212,14 @@
       </header>
       <div id="chat-scroll"><div id="messages" class="messages" role="log" aria-label="对话记录"></div></div>
       <div class="discussion-compose">
+        <div id="file-ref-bar" class="file-ref-bar" hidden>
+          <code id="file-ref-path"></code>
+          <div class="file-ref-actions">
+            <button type="button" id="file-ref-open" class="button button-outline" hidden>跳到正文</button>
+            <button type="button" id="file-ref-copy" class="button button-quiet">复制路径</button>
+            <button type="button" id="file-ref-close" class="button button-quiet" aria-label="收起文件路径">×</button>
+          </div>
+        </div>
         <details id="materials"><summary id="materials-summary">本次摘录（0）</summary><div id="material-list"></div>
           <div class="button-group"><button type="button" class="button button-quiet" id="add-neighbors">加入相邻段落</button><button type="button" class="button button-quiet" id="add-evidence">加入引用材料</button><button type="button" class="button button-quiet" id="pick-more">回正文选取</button></div>
         </details>

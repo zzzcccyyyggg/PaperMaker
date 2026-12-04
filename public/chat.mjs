@@ -1,42 +1,8 @@
 import { hostPicker, workspaceLocation } from './host-picker.mjs';
+import { renderMarkdown, shortenFilePath } from './chat-markdown.mjs';
 
 const el = id => document.getElementById(id);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-function appendLinks(host, text) {
-  const links = /\[([^\]\n]+)\]\((https?:\/\/(?:[^\s()<>"\x60]|\([^\s()<>"\x60]*\))+)\)|(https?:\/\/(?:[^\s()<>"\x60，。；！？【】（）《》、]|\([^\s()<>"\x60]*\))+)/gi;
-  let end = 0;
-  for (const match of text.matchAll(links)) {
-    const target = match[2] || match[3].replace(/[.,;:!?]+$/, '');
-    let url;
-    try { url = new URL(target); } catch { continue; }
-    if (url.username || url.password) continue;
-    host.append(document.createTextNode(text.slice(end, match.index)));
-    const link = document.createElement('a');
-    link.href = url.href;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    link.textContent = match[1] || target;
-    host.append(link);
-    end = match.index + (match[2] ? match[0].length : target.length);
-  }
-  host.append(document.createTextNode(text.slice(end)));
-}
-function answerText(host, text) {
-  const pattern=/(\x60\x60\x60[\s\S]*?\x60\x60\x60|\x60[^\x60\n]+\x60|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$\$[\s\S]*?\$\$|\$[^$\n]+\$|\*\*[^*]+\*\*)/g;
-  for (const part of text.split(pattern)) {
-    if (!part) continue;
-    if(part.startsWith('\x60\x60\x60') || part.startsWith('\x60')) {
-      const fence=part.startsWith('\x60\x60\x60'), code=document.createElement(fence?'pre':'code');
-      code.textContent=fence?part.slice(3,-3).replace(/^[\w+-]*\n/,''):part.slice(1,-1);host.append(code);
-    } else if(part.startsWith('**') && part.endsWith('**')) {
-      const strong=document.createElement('strong');appendLinks(strong,part.slice(2,-2));host.append(strong);
-    } else if((part.startsWith('\\(')||part.startsWith('\\[')||part.startsWith('$')) && window.katex) {
-      const node=document.createElement('span'), display=part.startsWith('\\[')||part.startsWith('$$'), n=part.startsWith('$')&&!display?1:2;
-      try{window.katex.render(part.slice(n,-n),node,{displayMode:display,trust:false,throwOnError:true});host.append(node);}
-      catch{host.append(document.createTextNode(part));}
-    }else appendLinks(host,part);
-  }
-}
 const names={codex:'Codex',claude:'Claude Code',bridge:'Claude Workspace · Bridge',agy:'Antigravity CLI'};
 function savedFolders(choices){
   const entries=choices.map(d=>({d,route:d.route?JSON.parse(d.route):{}}));
@@ -58,11 +24,21 @@ function button(label,fn){
   const node=document.createElement('button');node.type='button';node.className='button button-outline';node.textContent=label;node.onclick=fn;return node;
 }
 const shellQuote=s=>"'"+s.replaceAll("'","'\"'\"'")+"'";
-export function chatPanel({api,current,neighbors,report,notice}){
+export function chatPanel({api,current,neighbors,locateFile,openFile,report,notice}){
   const dialog=el('discussion-dialog'), picker=el('discussion-picker'), question=el('question');
-  let sshUrl=null,terminalTarget=null,activeWorkspace=null;
+  let sshUrl=null,terminalTarget=null,activeWorkspace=null,activeFileRef=null;
   let projectId='',chosen=null,choices=[],materials=[],epoch=0,running=null,live=false,posting=false;
   const base=(id=projectId)=>'/api/mobile/projects/'+encodeURIComponent(id);
+  const chosenCwd=()=>{try{return chosen?.route?JSON.parse(chosen.route).cwd || '':'';}catch{return '';}};
+  function hideFileRef(){activeFileRef=null;el('file-ref-bar').hidden=true;el('file-ref-open').hidden=true;el('file-ref-path').textContent='';}
+  function showFileRef(info){
+    const paperFile=locateFile?.(info.path) || null;
+    activeFileRef={...info,paperFile};
+    const suffix=info.line?':'+info.line+(info.endLine?'–'+info.endLine:''):'';
+    el('file-ref-path').textContent=shortenFilePath(info.path,chosenCwd())+suffix;
+    el('file-ref-open').hidden=!paperFile;
+    el('file-ref-bar').hidden=false;
+  }
   const host=hostPicker(body=>api(base()+'/discussions/discover',body));
   const url=(d=chosen)=>base()+'/discussions/'+encodeURIComponent(d.id);
   const status=t=>{el('chat-status').textContent=t || '';};
@@ -113,12 +89,22 @@ export function chatPanel({api,current,neighbors,report,notice}){
     el('ask-send').textContent=chosen?'发送':'选择对话';
     el('discussion-origin').textContent=chosen?(chosen.pinned?'已固定 · ':'')+names[chosen.agent]+(chosen.thread?' · '+chosen.thread.slice(0,8):''):'接回主机会话，或新建对话';
     el('handoff-panel').hidden=true;
+    hideFileRef();
   }
   function message(m){
-    const wrap=document.createElement('section'),label=document.createElement('strong'),p=document.createElement('p');
-    wrap.dataset.role=m.role;label.textContent=m.role==='user'?'你':m.role==='status'?'状态':names[chosen?.agent] || '助手';
-    if(m.role==='assistant')answerText(p,m.text);else p.textContent=m.text;
-    wrap.append(label,p);
+    const wrap=document.createElement('section'),label=document.createElement('div');
+    wrap.dataset.role=m.role;label.className='msg-role';
+    label.textContent=m.role==='user'?'你':m.role==='status'?'状态':names[chosen?.agent] || '助手';
+    wrap.append(label);
+    if(m.role==='assistant'){
+      const body=document.createElement('div');body.className='md-body';body.dir='auto';
+      renderMarkdown(body,m.text,{workspaceCwd:chosenCwd(),onFileClick:showFileRef});
+      wrap.append(body);
+    }else{
+      const body=document.createElement('div');body.className=m.role==='user'?'msg-user':'msg-status';body.dir='auto';
+      body.textContent=m.text;
+      wrap.append(body);
+    }
     if(m.materials?.length){
       const det=document.createElement('details'),summary=document.createElement('summary');summary.textContent='当时附带的 '+m.materials.length+' 条摘录';det.append(summary);
       for(const item of m.materials){const block=document.createElement('blockquote');block.textContent=item.file+' L'+item.line+'\n'+item.text;det.append(block);}wrap.append(det);
@@ -251,7 +237,7 @@ export function chatPanel({api,current,neighbors,report,notice}){
   question.oninput=persist;
   el('pick-discussion').onclick=action(pick);el('picker-close').onclick=()=>picker.close();
   el('chat-close').onclick=el('pick-more').onclick=()=>dialog.close();
-  dialog.addEventListener('close',()=>{epoch++;posting=false;running=null;persist();});
+  dialog.addEventListener('close',()=>{epoch++;posting=false;running=null;hideFileRef();persist();});
   el('bind-host').onclick=action(()=>create(true),pickerStatus);el('create-discussion').onclick=action(()=>create(false),pickerStatus);
   el('rename-discussion').onclick=action(()=>settings({title:el('discussion-name').value}),pickerStatus);
   el('pin-discussion').onclick=action(()=>settings({pinned:!chosen.pinned}),pickerStatus);
@@ -260,6 +246,19 @@ export function chatPanel({api,current,neighbors,report,notice}){
   el('chat-refresh').onclick=action(()=>chosen && history(++epoch));
   el('terminal-handoff').onclick=handoff;el('copy-resume').onclick=action(()=>copy(el('resume-command').textContent));
   el('copy-question').onclick=action(()=>copy([question.value.trim(),...materials.map(m=>m.file+' L'+m.line+'\n'+m.text)].filter(Boolean).join('\n\n')));
+  el('file-ref-close').onclick=hideFileRef;
+  el('file-ref-copy').onclick=action(()=>{
+    if(!activeFileRef)return;
+    const suffix=activeFileRef.line?':'+activeFileRef.line+(activeFileRef.endLine?'-'+activeFileRef.endLine:''):'';
+    return copy(activeFileRef.path+suffix);
+  });
+  el('file-ref-open').onclick=action(async()=>{
+    if(!activeFileRef?.paperFile || !openFile)return;
+    const {paperFile,line}=activeFileRef;
+    hideFileRef();
+    dialog.close();
+    await openFile(paperFile,line);
+  });
   return {open,addSelection(){add([selectedItem()]);notice('已加入本次对话的摘录。');},loadProject,
-    reset(){if(picker.open)picker.close();if(dialog.open)dialog.close();persist();epoch++;projectId='';chosen=null;materials=[];renderMaterials();}};
+    reset(){if(picker.open)picker.close();if(dialog.open)dialog.close();hideFileRef();persist();epoch++;projectId='';chosen=null;materials=[];renderMaterials();}};
 }

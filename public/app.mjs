@@ -43,6 +43,20 @@ const reader=readerTools({api,paper:()=>paper,entry:currentEntry,move,replace:re
 const chat=chatPanel({api,current,report,notice,neighbors:()=>{
   const b=currentEntry();
   return [[paper.blocks[b.index-1],'上一段'],[paper.blocks[b.index+1],'下一段']].filter(([x])=>x).map(([x,label])=>({label,file:x.file,line:x.line,text:x.raw}));
+},locateFile(filePath){
+  if(!paper || !filePath)return null;
+  const clean=filePath.replace(/\/+$/,'');
+  let best=null;
+  for(const rel of paper.sources.keys()){
+    if((clean===rel || clean.endsWith('/'+rel)) && paper.blocks.some(b=>b.file===rel)){
+      if(!best || rel.length>best.length)best=rel;
+    }
+  }
+  return best;
+},async openFile(rel,line){
+  if(!paper || !rel)return;
+  await switchView('read');
+  move(closestBlock(paper,{file:rel,line:line || 1,raw:''}),true);
 }}), pdf=pdfPanel({api,current,report,notice});
 const review=reviewPanel({api,project:()=>paper?.project.id,current,onApplied:()=>reload(),notice,report,
   onDraft(target,value){
