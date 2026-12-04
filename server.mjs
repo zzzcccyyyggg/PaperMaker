@@ -25,9 +25,9 @@ process.env.PAPILOT_CODEX_BIN ||= findExecutable('codex') || 'codex';
 process.env.PAPILOT_CLAUDE_BIN ||= findExecutable('claude') || 'claude';
 
 // Papilot resolves its data and engine paths when its modules first load.
-const [{ createRuntime, resumeTasks }, { buildApp, gitQueue }, { ROOT, VERSION, OWNER, PUBLIC_ORIGIN }, projects, { registerReading }, { registerResearch }, { registerTerminals }, { registerReaderTools }] =
+const [{ createRuntime, resumeTasks }, { buildApp, gitQueue }, { ROOT, VERSION, OWNER, PUBLIC_ORIGIN }, projects, { registerReading }, { registerResearch }, { registerTerminals }, { registerReaderTools }, { registerWorkProxy }] =
   await Promise.all([import('papilot/src/server/runtime.ts'), import('papilot/src/server/app.ts'), import('papilot/src/server/paths.ts'),
-    import('./lib/projects.mjs'), import('./lib/reading-jobs.mjs'), import('./lib/research.mjs'), import('./lib/terminal.mjs'), import('./lib/reader-tools.mjs')]);
+    import('./lib/projects.mjs'), import('./lib/reading-jobs.mjs'), import('./lib/research.mjs'), import('./lib/terminal.mjs'), import('./lib/reader-tools.mjs'), import('./lib/work-proxy.mjs')]);
 const runtime = await createRuntime(data);
 const listener = { kind: 'local', port, publicOrigin: PUBLIC_ORIGIN, owner: OWNER };
 const app = await buildApp({ ...runtime, version: VERSION, listener, serialGit: gitQueue(), csrf: randomBytes(32).toString('base64url'), dist: path.join(ROOT, 'dist') });
@@ -77,6 +77,7 @@ app.get('/api/mobile/projects/:id/figure', {config:{resource:{project:'id'}}}, a
 registerReaderTools(app, runtime.store, data);
 const closeReading = registerReading(app, runtime.store, data);
 registerTerminals(app, registerResearch(app,runtime.store,data));
+registerWorkProxy(app);
 await app.listen({ host: '127.0.0.1', port });
 if (!runtime.store.projects().length) await projects.seedPaper(runtime.workspace, data, path.join(home, 'example'));
 runtime.store.recover();
