@@ -40,24 +40,34 @@ function current() {
     revision:paper.sources.get(entry.file).revision,evidence:evidenceFor(paper,entry),selected:selection};
 }
 const reader=readerTools({api,paper:()=>paper,entry:currentEntry,move,replace:replaceFromTranslation,notice,report});
-const chat=chatPanel({api,current,report,notice,neighbors:()=>{
-  const b=currentEntry();
-  return [[paper.blocks[b.index-1],'上一段'],[paper.blocks[b.index+1],'下一段']].filter(([x])=>x).map(([x,label])=>({label,file:x.file,line:x.line,text:x.raw}));
-},locateFile(filePath){
-  if(!paper || !filePath)return null;
-  const clean=filePath.replace(/\/+$/,'');
-  let best=null;
-  for(const rel of paper.sources.keys()){
-    if((clean===rel || clean.endsWith('/'+rel)) && paper.blocks.some(b=>b.file===rel)){
-      if(!best || rel.length>best.length)best=rel;
+function openPaperLocation(file, line) {
+  if (!paper || !file) return null;
+  const clean = file.replace(/\/+$/, '');
+  let best = null;
+  for (const rel of paper.sources.keys()) {
+    if ((clean === rel || clean.endsWith('/' + rel)) && paper.blocks.some(b => b.file === rel)) {
+      if (!best || rel.length > best.length) best = rel;
     }
   }
   return best;
-},async openFile(rel,line){
-  if(!paper || !rel)return;
+}
+async function jumpToPaperFile(rel, line) {
+  if (!paper || !rel) return;
   await switchView('read');
-  move(closestBlock(paper,{file:rel,line:line || 1,raw:''}),true);
-}}), pdf=pdfPanel({api,current,report,notice});
+  move(closestBlock(paper, { file: rel, line: line || 1, raw: '' }), true);
+}
+const chat=chatPanel({api,current,report,notice,neighbors:()=>{
+  const b=currentEntry();
+  return [[paper.blocks[b.index-1],'上一段'],[paper.blocks[b.index+1],'下一段']].filter(([x])=>x).map(([x,label])=>({label,file:x.file,line:x.line,text:x.raw}));
+},locateFile:openPaperLocation,openFile:jumpToPaperFile}), pdf=pdfPanel({api,current,report,notice,
+  async onLocate(file,line){
+    const rel=openPaperLocation(file,line);
+    if(!rel)throw new Error('找不到对应的论文源码文件：'+file);
+    await jumpToPaperFile(rel,line);
+  },
+  onAskError(logText){
+    void chat.openWithDraft('LaTeX 编译报错，请帮我定位并给出修复建议：\n\n```\n'+logText.slice(0,3000)+'\n```').catch(report);
+  }});
 const review=reviewPanel({api,project:()=>paper?.project.id,current,onApplied:()=>reload(),notice,report,
   onDraft(target,value){
     const now=current();
@@ -451,7 +461,7 @@ async function switchView(next) {
   if(editing && next!=='read')closeEdit();
   if(next!=='read')reader.hideQuick();
   view=next;showActions(actionsShown);clear();closeRef();pdf.stop();review.stop();
-  el('chapter').hidden=next==='research';el('location').parentElement.hidden=next==='research';
+  el('chapter').hidden=next!=='read';el('location').parentElement.hidden=next!=='read';
   for (const b of nav) {
     const selected=b.dataset.view===next;
     b.setAttribute('aria-pressed',String(selected));el('pane-'+b.dataset.view).hidden=!selected;

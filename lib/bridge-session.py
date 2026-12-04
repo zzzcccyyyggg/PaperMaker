@@ -137,10 +137,11 @@ def running(ident,cwd):
         except (KeyError, ValueError, OSError, TypeError):pass
     return {'live':False,'terminal':None}
 
-def tail_messages(file, ident):
-    out=collections.deque(maxlen=32)
+def tail_messages(file, ident, limit=32):
+    cap=min(257,max(1,int(limit or 32)))
+    out=collections.deque(maxlen=cap)
     with file.open('rb') as f:
-        f.seek(max(0,file.stat().st_size-3*1024*1024))
+        f.seek(max(0,file.stat().st_size-6*1024*1024))
         records=[row for row in rows(f) if row.get('sessionId') in (ident,None) and not row.get('isSidechain')]
         by_id={row['uuid']:row for row in records if row.get('uuid')}
         leaf=next((row for row in reversed(records) if text_of(row)),None)
@@ -151,7 +152,10 @@ def tail_messages(file, ident):
             records=reversed(chain)
         for row in records:
             text=text_of(row)
-            if text:out.append({'role':row['type'],'text':text[:12000]})
+            if text:
+                entry={'role':row['type'],'text':text[:20000]}
+                if len(text)>20000:entry['truncated']=True
+                out.append(entry)
     return list(out)
 
 def run_cli(route,ident,prompt,history_dir=None):
@@ -255,7 +259,7 @@ def main():
     route=route_for(group)
     state={**running(ident,group),'route':route,'current':group.name==current}
     if action=='check':return state
-    if action=='history':return {'messages':tail_messages(f,ident),**state}
+    if action=='history':return {'messages':tail_messages(f,ident,req.get('limit',32)),**state}
     if state['live']:raise ValueError('原终端正在使用这条会话。可复制问题到原终端，或退出原终端后在这里续聊。')
     return {'answer':run_cli(route,ident,req['prompt'],None if state['current'] else group)}
 

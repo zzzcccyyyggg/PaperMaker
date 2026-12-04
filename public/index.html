@@ -94,16 +94,35 @@
             <div class="pdf-toolbar">
               <div class="button-group">
                 <button type="button" class="button button-outline" id="pdf-prev">上一页</button>
-                <output id="pdf-page" class="pdf-page" aria-live="polite" aria-label="PDF 页码"></output>
+                <button type="button" id="pdf-page" class="button button-quiet pdf-page" aria-live="polite" aria-label="点击跳转页码"></button>
                 <button type="button" class="button button-outline" id="pdf-next">下一页</button>
               </div>
               <div class="stepper pdf-zoom" role="group" aria-label="PDF 缩放"><button type="button" id="pdf-smaller" aria-label="缩小 PDF">−</button><output id="pdf-scale"></output><button type="button" id="pdf-larger" aria-label="放大 PDF">＋</button><button type="button" id="pdf-fit">适合宽度</button></div>
               <div class="button-group">
+                <button type="button" class="button button-quiet" id="pdf-sync-mode" aria-pressed="false">点选源码</button>
+                <button type="button" class="button button-quiet" id="pdf-log-btn">编译日志</button>
                 <button type="button" class="button button-quiet" id="pdf-build">重新编译</button>
                 <a class="button button-quiet" id="pdf-link" target="_blank" rel="noopener">打开 PDF 文件</a>
               </div>
             </div>
-            <div class="pdf-sheet"><canvas id="pdf-canvas" aria-label="当前 PDF 页"></canvas></div>
+            <div id="pdf-jump-bar" class="pdf-jump-bar" hidden>
+              <input type="range" id="pdf-slider" min="1" max="1" value="1" aria-label="拖动选择页码">
+              <input type="number" id="pdf-jump-input" min="1" inputmode="numeric" aria-label="目标页码">
+              <button type="button" class="button button-outline" id="pdf-jump-go">跳转</button>
+            </div>
+            <section id="pdf-log-panel" class="pdf-log-panel" aria-label="编译日志" hidden>
+              <div class="pdf-log-head">
+                <strong id="pdf-log-title">编译日志</strong>
+                <div class="button-group">
+                  <button type="button" class="button button-quiet" id="pdf-log-copy">复制报错</button>
+                  <button type="button" class="button button-outline" id="pdf-log-ask">发给 AI 排查</button>
+                  <button type="button" class="button button-quiet" id="pdf-log-close">收起</button>
+                </div>
+              </div>
+              <div id="pdf-log-problems" class="pdf-log-problems"></div>
+              <pre id="pdf-log-text" class="pdf-log-text"></pre>
+            </section>
+            <div id="pdf-sheet" class="pdf-sheet"><canvas id="pdf-canvas" aria-label="当前 PDF 页"></canvas></div>
           </section>
 
           <section id="pane-research" class="pane pane-stack" aria-label="研究资料库" hidden>
@@ -235,6 +254,8 @@
           <code id="file-ref-path"></code>
           <div class="file-ref-actions">
             <button type="button" id="file-ref-open" class="button button-outline" hidden>跳到正文</button>
+            <button type="button" id="file-ref-preview" class="button button-outline" hidden>查看代码</button>
+            <a id="file-ref-pdf" class="button button-outline" target="_blank" rel="noopener" hidden>打开 PDF</a>
             <button type="button" id="file-ref-copy" class="button button-quiet">复制路径</button>
             <button type="button" id="file-ref-close" class="button button-quiet" aria-label="收起文件路径">×</button>
           </div>
@@ -254,7 +275,7 @@
     <dialog id="discussion-picker" class="project-dialog" aria-labelledby="picker-title">
       <div class="dialog-header"><h2 id="picker-title">选择对话</h2><button id="picker-close" class="button button-quiet" type="button">返回</button></div>
       <section id="saved-discussion-section" hidden aria-labelledby="saved-heading"><h3 id="saved-heading" class="picker-heading">已保存的对话</h3><div id="saved-discussions" class="discussion-list"></div></section>
-      <details id="manage-discussion" hidden><summary>当前对话设置</summary><label class="field">对话名称<input id="discussion-name" maxlength="100"></label><div class="button-group"><button id="rename-discussion" class="button button-outline" type="button">保存名称</button><button id="pin-discussion" class="button button-outline" type="button">固定对话</button></div></details>
+      <details id="manage-discussion" hidden><summary>当前对话设置</summary><label class="field">对话名称<input id="discussion-name" maxlength="100"></label><div class="button-group"><button id="rename-discussion" class="button button-outline" type="button">保存名称</button><button id="pin-discussion" class="button button-outline" type="button">固定对话</button><button id="delete-discussion" class="button button-quiet" type="button">移除对话</button></div></details>
       <details id="connect-host"><summary>连接主机已有对话</summary>
         <label class="field">会话所在位置<select id="host-provider"><option value="bridge">Claude Workspace · Bridge 控制端</option><option value="codex">本机 Codex</option><option value="claude">本机 Claude Code</option><option value="agy">本机 AGY · Antigravity</option></select></label>
         <div id="host-workspace-bar" class="shelf-tools"><h3 id="host-step" class="picker-heading" tabindex="-1">选择工作区</h3><button id="back-workspaces" class="button button-quiet" type="button" hidden>返回工作区</button></div>
@@ -278,6 +299,20 @@
         <label class="field">使用的助手<select id="new-agent"><option value="codex">Codex</option><option value="claude">Claude Code</option><option value="agy">本机 AGY · Antigravity</option></select></label>
         <button id="create-discussion" class="button button-primary" type="button">新建并使用</button></details>
       <p id="picker-status" class="status" role="status"></p>
+    </dialog>
+    <dialog id="file-preview-dialog" class="project-dialog preview-dialog" aria-labelledby="file-preview-title">
+      <div class="dialog-header">
+        <h2 id="file-preview-title">文件预览</h2>
+        <div class="button-group">
+          <button type="button" id="file-preview-copy" class="button button-outline">复制片段</button>
+          <button type="button" id="file-preview-close" class="button button-quiet">关闭</button>
+        </div>
+      </div>
+      <p id="file-preview-meta" class="shelf-meta"></p>
+      <p id="file-preview-status" class="status" role="status"></p>
+      <button type="button" id="file-preview-prev" class="button button-quiet preview-pager" hidden>↑ 加载上 120 行</button>
+      <div id="file-preview-code" class="preview-code" dir="ltr"></div>
+      <button type="button" id="file-preview-next" class="button button-quiet preview-pager" hidden>↓ 加载下 120 行</button>
     </dialog>
     <dialog id="project-dialog" class="project-dialog" aria-labelledby="project-title">
       <div class="dialog-header"><h2 id="project-title">打开论文</h2><button type="button" class="button button-quiet" id="project-close">关闭</button></div>
