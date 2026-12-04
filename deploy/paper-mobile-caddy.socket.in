@@ -1,0 +1,11 @@
+[Unit]
+Description=Private Caddy socket for the paper workspace
+
+[Socket]
+ListenStream=@CADDY_CONFIG_DIR@/.paper-mobile/visitor.sock
+SocketMode=0600
+DirectoryMode=0700
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

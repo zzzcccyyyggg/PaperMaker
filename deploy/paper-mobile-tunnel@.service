@@ -1,0 +1,14 @@
+[Unit]
+Description=Reverse SSH tunnel for the paper workspace on %i
+
+[Service]
+Environment="PAPER_SSH_CONFIG=%h/.ssh/config"
+Environment="PAPER_RELAY_PORT=28788"
+Environment="PAPER_MOBILE_PORT=8788"
+EnvironmentFile=-%h/.config/paper-mobile/tunnel-%i.env
+ExecStart=/usr/bin/ssh -NT -F ${PAPER_SSH_CONFIG} -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=10 -o ForwardAgent=no -o ControlPath=none -R 127.0.0.1:${PAPER_RELAY_PORT}:127.0.0.1:${PAPER_MOBILE_PORT} %i
+Restart=always
+RestartSec=8s
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Connect the Caddy container to the local paper visitor
+Requires=paper-mobile-visitor.service
+After=paper-mobile-visitor.service
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:28788
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes

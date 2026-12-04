@@ -1,0 +1,20 @@
+\section{Results}
+\label{sec:results}
+
+Both configurations had a median latency of 120 milliseconds. As shown in Table~\ref{tab:latency}, P95 latency fell from 480 to 360 milliseconds when the cache was enabled.
+
+\begin{table}[ht]
+\centering
+\caption{Response time in the illustrative workload.}
+\label{tab:latency}
+\begin{tabular}{lrr}
+\toprule
+Configuration & Median & P95 \\
+\midrule
+Cache off & 120 ms & 480 ms \\
+Cache on & 120 ms & 360 ms \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The relative reduction in P95 latency is $(480-360)/480=0.25$. This comparison covers one workload. Further measurements are needed to tell whether the difference persists at higher loads.

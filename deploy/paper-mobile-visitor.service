@@ -1,0 +1,18 @@
+[Unit]
+Description=Private FRP visitor for the paper workspace
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+DynamicUser=yes
+LoadCredential=visitor.toml:/etc/paper-mobile/visitor.toml
+ExecStart=/usr/local/lib/paper-mobile/frpc -c ${CREDENTIALS_DIRECTORY}/visitor.toml
+UnsetEnvironment=http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,17 @@
+https://{$PAPER_PUBLIC_IP} {
+	tls {
+		issuer acme https://acme-v02.api.letsencrypt.org/directory {
+			profile shortlived
+			disable_tlsalpn_challenge
+		}
+	}
+	basic_auth {
+		{$PAPER_WEB_USER} {$PAPER_PASSWORD_HASH}
+	}
+	reverse_proxy unix//etc/caddy/.paper-mobile/visitor.sock {
+		header_up -Authorization
+		header_up Host {$PAPER_PUBLIC_IP}
+		header_up Tailscale-User-Login {http.auth.user.id}
+		flush_interval -1
+	}
+}

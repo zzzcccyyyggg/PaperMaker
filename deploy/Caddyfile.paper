@@ -1,0 +1,12 @@
+# Import this site into the HTTPS server on the relay.
+# PAPER_PUBLIC_HOST is the public DNS name, optionally followed by a port.
+https://{$PAPER_PUBLIC_HOST} {
+	basic_auth {
+		{$PAPER_WEB_USER} {$PAPER_PASSWORD_HASH}
+	}
+	reverse_proxy {$PAPER_TUNNEL_UPSTREAM:127.0.0.1:28788} {
+		header_up -Authorization
+		header_up Tailscale-User-Login {http.auth.user.id}
+		flush_interval -1
+	}
+}

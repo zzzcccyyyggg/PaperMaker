@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f8f3">
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#171c19">
+    <meta name="description" content="在手机上阅读、理解和修改自己的 LaTeX 论文，继续服务器上的写作会话。">
+    <title>阅稿 · Papilot</title>
+    <link rel="stylesheet" href="/mobile/vendor/katex/katex.min.css">
+    <link rel="stylesheet" href="/mobile/vendor/terminal/xterm.css">
+    <link rel="stylesheet" href="/mobile/style.css">
+    <link rel="stylesheet" href="/mobile/reader.css">
+    <script defer src="/mobile/vendor/katex/katex.min.js"></script>
+    <script type="module" src="/mobile/app.mjs"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#manuscript">跳到论文</a>
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="brand" aria-label="Papilot 阅稿">
+          <span class="brand-mark" aria-hidden="true"><i></i></span>
+          <span>阅稿</span>
+        </div>
+        <div class="project-picker">
+          <label class="visually-hidden" for="project">当前论文</label>
+          <div class="select-shell">
+            <select id="project" aria-label="当前论文"><option value="">选择论文</option></select>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="button button-quiet" id="terminal-open" aria-haspopup="dialog">终端</button>
+          <a class="button button-quiet" id="native-link" href="/?workspace=1" aria-label="打开 Papilot 工作台">工作台</a>
+          <button class="button button-outline header-open" id="open-project" type="button" aria-haspopup="dialog" aria-controls="project-dialog">
+            <span class="plus" aria-hidden="true"></span><span>打开论文</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <button id="outline-backdrop" class="outline-backdrop" type="button" aria-label="关闭目录"></button>
+      <aside id="outline-panel" class="outline-panel" aria-label="章节目录">
+        <div class="outline-header">
+          <h2>目录</h2>
+          <button type="button" class="button button-quiet" id="outline-close">关闭</button>
+        </div>
+        <nav id="outline" class="outline" aria-label="当前论文的章节"></nav>
+      </aside>
+
+      <main id="manuscript" class="manuscript">
+        <div class="reading-column">
+          <div class="context-line">
+            <button id="outline-toggle" class="button button-outline" type="button" aria-controls="outline-panel" aria-expanded="false">
+              <span class="icon icon-outline" aria-hidden="true"></span>目录
+            </button>
+            <p class="source-location" id="location" dir="auto"></p>
+            <div class="reading-menu">
+              <button type="button" class="button button-quiet" id="reader-translate">翻译器</button>
+              <button type="button" class="button button-quiet" id="notes-open">批注本<span id="notes-count"></span></button>
+              <button type="button" class="button button-outline" id="reader-settings" aria-haspopup="dialog">阅读设置</button>
+            </div>
+          </div>
+          <h1 id="chapter" class="chapter" dir="auto"></h1>
+          <p class="status" id="status" role="status" aria-live="polite"></p>
+          <p class="error" id="error" role="alert"></p>
+
+          <section id="pane-read" class="pane" aria-label="阅读">
+            <small id="bilingual-provider" hidden></small>
+            <article id="passage" class="passage" dir="auto" aria-label="当前段落"></article>
+            <div class="reader-tools">
+              <div class="button-group" role="group" aria-label="阅读位置">
+                <button type="button" class="button button-outline" id="previous">上一段</button>
+                <button type="button" class="button button-outline" id="next">下一段</button>
+              </div>
+              <div class="button-group" role="group" aria-label="阅读显示">
+                <button type="button" class="button button-quiet" id="open-translator">翻译器</button>
+                <button type="button" class="button button-quiet" id="show-pdf">对照 PDF</button>
+              </div>
+            </div>
+          </section>
+
+          <section id="pane-pdf" class="pane pane-stack" aria-label="论文 PDF" hidden>
+            <div class="pdf-toolbar">
+              <div class="button-group">
+                <button type="button" class="button button-outline" id="pdf-prev">上一页</button>
+                <output id="pdf-page" class="pdf-page" aria-live="polite" aria-label="PDF 页码"></output>
+                <button type="button" class="button button-outline" id="pdf-next">下一页</button>
+              </div>
+              <div class="stepper pdf-zoom" role="group" aria-label="PDF 缩放"><button type="button" id="pdf-smaller" aria-label="缩小 PDF">−</button><output id="pdf-scale"></output><button type="button" id="pdf-larger" aria-label="放大 PDF">＋</button><button type="button" id="pdf-fit">适合宽度</button></div>
+              <div class="button-group">
+                <button type="button" class="button button-quiet" id="pdf-build">重新编译</button>
+                <a class="button button-quiet" id="pdf-link" target="_blank" rel="noopener">打开 PDF 文件</a>
+              </div>
+            </div>
+            <div class="pdf-sheet"><canvas id="pdf-canvas" aria-label="当前 PDF 页"></canvas></div>
+          </section>
+
+          <section id="pane-research" class="pane pane-stack" aria-label="研究资料库" hidden>
+            <div class="shelf-tabs" role="group" aria-label="资料类型">
+              <button type="button" data-shelf="reference">文献库</button>
+              <button type="button" data-shelf="repo">代码库</button>
+              <button type="button" data-shelf="experiment">实验库</button>
+            </div>
+            <div class="shelf-tools"><input id="shelf-search" type="search" aria-label="搜索资料" placeholder="搜索文献、作者或引用键"><button type="button" id="shelf-add" class="button button-primary" hidden></button></div>
+            <div id="shelf-detail" hidden></div>
+            <div id="shelf-list" aria-live="polite"></div>
+          </section>
+
+          <aside id="ref-panel" class="reference-panel" aria-labelledby="ref-title" hidden>
+            <div class="reference-header"><h2 id="ref-title"></h2><button type="button" class="button button-quiet" id="ref-close">收起</button></div>
+            <div id="ref-body" class="reference-body" dir="auto"></div>
+          </aside>
+        </div>
+      </main>
+    </div>
+
+    <div id="editor-home" hidden>
+          <section id="pane-edit" class="pane pane-stack" aria-label="段落编辑" hidden>
+            <div class="inline-heading"><strong>编辑本段</strong><div class="button-group"><button id="edit-format" type="button" class="button button-quiet">LaTeX 源码</button><button id="edit-close" type="button" class="button button-quiet">收起</button></div></div>
+            <div id="edit-prose" class="prose-editor" role="textbox" aria-label="原位编辑段落正文" aria-multiline="true" contenteditable="true" dir="auto"></div>
+            <div class="field" id="edit-code">
+              <label for="source">本段 LaTeX 源码</label>
+              <textarea id="source" class="source-editor" rows="7" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+              <div class="shortcut-strip" role="group" aria-label="LaTeX 快捷输入">
+                <button type="button" class="shortcut" data-insert="\cite{|}" aria-label="插入文献引用">\cite{}</button>
+                <button type="button" class="shortcut" data-insert="\ref{|}" aria-label="插入交叉引用">\ref{}</button>
+                <button type="button" class="shortcut" data-insert="\(|\)" aria-label="插入行内公式">\(…\)</button>
+                <button type="button" class="shortcut" data-insert="\emph{|}" aria-label="插入强调">\emph{}</button>
+              </div>
+            </div>
+            <details id="latex-palette"><summary>常用 LaTeX 语法</summary>
+              <label class="visually-hidden" for="syntax-category">语法分类</label><select id="syntax-category"></select><div id="syntax-grid"></div>
+            </details>
+            <div class="button-group"><button type="button" class="button button-primary" id="save">保存本段</button><button type="button" class="button button-quiet" id="discard-draft" hidden>撤销草稿</button></div>
+            <details id="revision-tools"><summary>AI 改稿与审阅</summary><div class="edit-request">
+              <div class="field">
+                <label for="instruction">请 AI 改稿</label>
+                <textarea id="instruction" rows="2" placeholder="精简这段，保留数字、术语和引用"></textarea>
+              </div>
+              <div class="button-group">
+                <div class="select-shell agent-picker">
+                  <select id="edit-agent" aria-label="改稿助手"><option value="codex">Codex CLI</option><option value="claude">Claude Code CLI</option><option value="agy">本机 AGY · Antigravity</option></select>
+                </div>
+                <button type="button" class="button button-outline" id="propose">生成改稿建议</button>
+              </div>
+            </div>
+            <div id="agy-revision" class="tasks" aria-live="polite"></div><div id="tasks" class="tasks" aria-live="polite" aria-label="改稿与审阅"></div></details>
+          </section>
+
+    </div>
+    <nav class="view-navigation" aria-label="论文工具">
+      <aside id="quick-translation" aria-label="划词翻译" hidden><div><strong id="quick-direction">划词译文</strong><span id="quick-result" role="status"></span></div><button id="quick-open" type="button">展开</button><button id="quick-close" type="button" aria-label="收起划词译文">×</button></aside>
+      <div id="passage-actions" class="passage-actions" role="group" aria-label="选段操作" hidden><span id="selection-label">本段</span>
+        <button type="button" id="inline-edit">编辑</button><button type="button" id="annotate">批注</button><button type="button" id="translate-selection">翻译</button><button type="button" id="discuss-selection">讨论</button><button type="button" id="attach-selection">＋摘录</button>
+      </div>
+      <div class="view-navigation-inner">
+        <button type="button" class="view-button" data-view="read" aria-controls="pane-read"><i class="icon icon-book" aria-hidden="true"></i><span>阅读</span></button>
+        <button type="button" class="view-button" id="open-discussion" aria-haspopup="dialog"><i class="icon icon-chat" aria-hidden="true"></i><span>对话<span id="context-count"></span></span></button>
+        <button type="button" class="view-button" data-view="pdf" aria-controls="pane-pdf"><i class="icon icon-pdf" aria-hidden="true"></i><span>PDF</span></button>
+        <button type="button" class="view-button" data-view="research" aria-controls="pane-research"><i class="icon icon-shelf" aria-hidden="true"></i><span>资料库</span></button>
+      </div>
+    </nav>
+
+    <dialog class="project-dialog reader-dialog" id="appearance" aria-labelledby="appearance-title">
+      <div class="dialog-header"><h2 id="appearance-title">阅读设置</h2><button class="button button-quiet" type="button" data-dismiss>完成</button></div>
+      <div id="appearance-preview" dir="auto"><strong>实验结果</strong><span>Experimental results.</span></div>
+      <div class="appearance-row"><label for="reading-size">正文字号</label><div class="stepper"><button type="button" id="size-down" aria-label="缩小正文">−</button><output id="size-value" for="reading-size"></output><button type="button" id="size-up" aria-label="放大正文">＋</button></div></div>
+      <input type="range" min="14" max="36" step="1" id="reading-size" aria-label="正文字号">
+      <div class="reader-fields"><label class="field">正文字体<select id="reading-font"><option value="serif">衬线 · 宋体</option><option value="sans">无衬线 · 黑体</option><option value="system">系统字体</option></select></label>
+        <label class="field">行距<select id="reading-leading"><option value="1.45">紧凑</option><option value="1.7">标准</option><option value="2">宽松</option></select></label></div>
+      <fieldset><legend>纸张配色</legend><div id="paper-tones"></div><div class="ink-controls"><label>纸色<input id="background-color" type="color"></label><label>字色<input id="text-color" type="color"></label></div></fieldset>
+      <label class="field">双语排版<select id="reader-layout"><option value="off">只看原文</option><option value="zh">中文在上 · 英文在下</option><option value="en">英文在上 · 中文在下</option></select></label>
+      <label class="field">阅读翻译服务<select id="reading-provider"><option value="google">Google 翻译（免密钥）</option><option value="deepl" disabled>DeepL 免费 API（需密钥）</option><option value="deepl-paid" disabled>DeepL 付费 API（需密钥）</option><option value="local">论文机离线翻译</option></select><small id="provider-hint"></small></label>
+      <details id="deepl-connection"><summary>连接 DeepL API</summary>
+        <label class="field">API 套餐<select id="deepl-plan"><option value="deepl">免费 API（Developer / Free）</option><option value="deepl-paid">付费 API（Growth / Pro）</option></select></label>
+        <p id="deepl-state" role="status"></p>
+        <label class="field" id="deepl-key-field">DeepL API 密钥<input type="password" id="deepl-key" autocapitalize="off" spellcheck="false" autocomplete="off" maxlength="200" placeholder="密钥只保存在论文机上"></label>
+        <div class="button-group"><button type="button" class="button button-outline" id="deepl-save">验证并保存</button><button type="button" class="button button-quiet" id="deepl-remove" hidden>移除密钥</button><a class="button button-quiet" href="https://www.deepl.com/your-account/keys" target="_blank" rel="noreferrer noopener">获取密钥</a></div>
+      </details>
+      <label class="check-row"><input id="auto-translate" type="checkbox">选中文字时自动翻译</label>
+      <button type="button" class="button button-quiet" id="reset-appearance">恢复默认设置</button>
+    </dialog>
+    <dialog class="project-dialog reader-dialog" id="note-book" aria-labelledby="notes-title">
+      <div class="dialog-header"><h2 id="notes-title">批注本</h2><button class="button button-quiet" type="button" data-dismiss>返回阅读</button></div>
+      <div id="note-list"></div>
+    </dialog>
+    <dialog class="project-dialog reader-dialog" id="note-editor" aria-labelledby="note-title">
+      <div class="dialog-header"><h2 id="note-title">写批注</h2><button class="button button-quiet" type="button" data-dismiss>收起</button></div>
+      <blockquote id="note-quote" dir="auto"></blockquote>
+      <label class="field">批注内容<textarea id="note-body" rows="4" maxlength="6000" placeholder="写下想法，或留空只标亮原文"></textarea></label>
+      <fieldset><legend>标亮颜色</legend><div id="note-colors"></div></fieldset>
+      <div class="button-group"><button type="button" class="button button-primary" id="note-save">保存批注</button><button type="button" class="button button-quiet" id="note-remove" hidden>删除批注</button></div>
+      <p class="status" id="note-state" role="status"></p>
+    </dialog>
+    <dialog class="project-dialog reader-dialog" id="translator" aria-labelledby="translator-title">
+      <div class="dialog-header"><h2 id="translator-title">中英翻译</h2><button class="button button-quiet" type="button" data-dismiss>返回阅读</button></div>
+      <label for="translation-input" id="from-label">英文原文</label>
+      <textarea id="translation-input" rows="3" maxlength="12000" placeholder="输入或粘贴要翻译的文字" dir="auto"></textarea>
+      <div class="translation-heading"><label for="translation-output" id="to-label">中文译文</label><button type="button" class="button button-outline" id="swap-languages" aria-label="互换中英文和两栏内容">⇄ 互换</button></div>
+      <textarea id="translation-output" rows="3" maxlength="12000" placeholder="译文可直接修改" dir="auto"></textarea>
+      <details id="translation-markers" hidden><summary>公式和引用标记</summary><div></div></details>
+      <div class="translation-controls"><label class="visually-hidden" for="translation-engine">翻译引擎</label><select id="translation-engine"><option value="google">Google 翻译（免密钥）</option><option value="deepl" disabled>DeepL 免费 API（需密钥）</option><option value="deepl-paid" disabled>DeepL 付费 API（需密钥）</option><option value="local">论文机离线翻译</option></select><button type="button" class="button button-outline" id="translate-now">翻译</button><button type="button" class="button button-quiet" id="copy-translation">复制译文</button></div>
+      <div class="translation-sites"><a id="open-google-translate" href="https://translate.google.com/" target="_blank" rel="noreferrer noopener">在 Google 网页打开 ↗</a><a id="open-deepl-translate" href="https://www.deepl.com/translator" target="_blank" rel="noreferrer noopener">在 DeepL 网页打开 ↗</a></div>
+      <p class="status" id="translation-state" role="status"></p>
+      <div class="button-group"><button type="button" class="button button-outline" id="keep-translation" hidden>保存对照译文</button><button type="button" class="button button-primary" id="use-translation" hidden>将译文放入原稿草稿</button></div>
+    </dialog>
+    <dialog id="discussion-dialog" class="discussion-sheet" aria-labelledby="discussion-title">
+      <header class="discussion-heading"><div><small id="discussion-origin"></small><h2 id="discussion-title">新对话</h2></div>
+        <div class="button-group"><button id="pick-discussion" class="button button-outline" type="button">切换对话</button><button id="chat-close" type="button" class="button button-quiet">返回阅读</button></div>
+      </header>
+      <div id="chat-scroll"><div id="messages" class="messages" role="log" aria-label="对话记录"></div></div>
+      <div class="discussion-compose">
+        <details id="materials"><summary id="materials-summary">本次摘录（0）</summary><div id="material-list"></div>
+          <div class="button-group"><button type="button" class="button button-quiet" id="add-neighbors">加入相邻段落</button><button type="button" class="button button-quiet" id="add-evidence">加入引用材料</button><button type="button" class="button button-quiet" id="pick-more">回正文选取</button></div>
+        </details>
+        <div id="question-shortcuts" class="button-group" hidden><button type="button" id="ask-explain" class="button button-quiet">解释这句</button><button type="button" id="ask-origin" class="button button-quiet">问出处</button></div>
+        <label class="visually-hidden" for="question">给当前对话发消息</label><textarea id="question" rows="2" placeholder="想问出处、含义，或接着上次聊…" aria-label="给当前对话发消息"></textarea>
+        <p id="chat-status" class="status" role="status"></p>
+        <div class="composer-actions"><button type="button" id="terminal-handoff" class="button button-quiet">主机终端</button><button id="chat-refresh" class="button button-quiet" type="button">刷新记录</button>
+          <button type="button" class="button button-outline" id="ask-stop" hidden>停止回答</button><button type="button" class="button button-primary" id="ask-send">发送</button></div>
+        <div id="handoff-panel" hidden><code id="resume-command"></code><div class="button-group"><a id="ssh-terminal" class="button button-outline" hidden>打开手机 SSH 客户端</a><button id="copy-resume" class="button button-outline" type="button">复制恢复命令</button><button id="copy-question" class="button button-outline" type="button">复制问题和摘录</button></div></div>
+      </div>
+    </dialog>
+    <dialog id="discussion-picker" class="project-dialog" aria-labelledby="picker-title">
+      <div class="dialog-header"><h2 id="picker-title">选择对话</h2><button id="picker-close" class="button button-quiet" type="button">返回</button></div>
+      <section id="saved-discussion-section" hidden aria-labelledby="saved-heading"><h3 id="saved-heading" class="picker-heading">已保存的对话</h3><div id="saved-discussions" class="discussion-list"></div></section>
+      <details id="manage-discussion" hidden><summary>当前对话设置</summary><label class="field">对话名称<input id="discussion-name" maxlength="100"></label><div class="button-group"><button id="rename-discussion" class="button button-outline" type="button">保存名称</button><button id="pin-discussion" class="button button-outline" type="button">固定对话</button></div></details>
+      <details id="connect-host"><summary>连接主机已有对话</summary>
+        <label class="field">会话所在位置<select id="host-provider"><option value="bridge">Claude Workspace · Bridge 控制端</option><option value="codex">本机 Codex</option><option value="claude">本机 Claude Code</option><option value="agy">本机 AGY · Antigravity</option></select></label>
+        <div id="host-workspace-bar" class="shelf-tools"><h3 id="host-step" class="picker-heading" tabindex="-1">选择工作区</h3><button id="back-workspaces" class="button button-quiet" type="button" hidden>返回工作区</button></div>
+        <p id="host-workspace-path" class="shelf-meta" hidden></p>
+        <div id="host-workspaces" class="discussion-list" role="group" aria-label="主机工作区"></div>
+        <details id="host-path-options"><summary>按工作目录查找</summary>
+          <label class="field">原会话的工作目录<input type="text" id="host-dir" placeholder="~/项目目录" autocapitalize="off" spellcheck="false"></label>
+          <button id="find-host" class="button button-outline" type="button">查找此目录的对话</button>
+        </details>
+        <div id="host-sessions" class="discussion-list" role="group" aria-label="所选工作区的对话"></div>
+        <p id="host-status" class="status" role="status"></p>
+        <button id="host-retry" class="button button-outline" type="button" hidden>重新读取</button>
+        <button id="host-more" class="button button-outline" type="button" hidden>显示更早的对话</button>
+        <details id="host-bind-options"><summary id="host-bind-summary">直接输入会话 ID</summary>
+          <label class="field">原生会话 ID<input id="host-thread" autocapitalize="off" spellcheck="false" placeholder="原生会话 UUID"></label>
+          <label class="field">显示名称（可选）<input id="host-alias" maxlength="100" placeholder="例如：和导师讨论过的引用"></label>
+        </details>
+        <button id="bind-host" class="button button-primary" type="button" hidden>连接这条会话</button>
+      </details>
+      <details id="new-discussion"><summary>新建对话</summary><label class="field">对话名称<input id="new-name" maxlength="100" placeholder="例如：引言的论证"></label>
+        <label class="field">使用的助手<select id="new-agent"><option value="codex">Codex</option><option value="claude">Claude Code</option><option value="agy">本机 AGY · Antigravity</option></select></label>
+        <button id="create-discussion" class="button button-primary" type="button">新建并使用</button></details>
+      <p id="picker-status" class="status" role="status"></p>
+    </dialog>
+    <dialog id="project-dialog" class="project-dialog" aria-labelledby="project-title">
+      <div class="dialog-header"><h2 id="project-title">打开论文</h2><button type="button" class="button button-quiet" id="project-close">关闭</button></div>
+      <div class="dialog-fields">
+        <div class="field">
+          <label for="project-path">服务器上的论文目录</label>
+          <input type="text" id="project-path" required autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="~/papers/my-paper">
+        </div>
+        <div class="field">
+          <label for="project-main">主文件 <small>可选</small></label>
+          <input type="text" id="project-main" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="main.tex">
+        </div>
+        <p class="dialog-help">直接打开会编辑原稿，并为尚未使用 Git 的目录建立版本记录。导入副本会另存稿件，问答仍可接续原目录的 CLI 会话。</p>
+        <p class="status" id="project-message" role="status"></p>
+        <div class="button-group">
+          <button type="button" class="button button-primary" id="project-open-submit">直接打开</button>
+          <button type="button" class="button button-outline" id="project-import-submit">导入副本</button>
+        </div>
+        <button type="button" class="button button-quiet" id="project-set-default">将当前论文设为默认</button>
+      </div>
+    </dialog>
+    <dialog id="shelf-dialog" class="project-dialog" aria-labelledby="shelf-form-title">
+      <form id="shelf-form" class="dialog-fields">
+        <div class="dialog-header"><h2 id="shelf-form-title"></h2><button type="button" class="button button-quiet" id="shelf-cancel">取消</button></div>
+        <div id="shelf-fields" class="dialog-fields"></div>
+        <p class="error" id="shelf-form-error" role="alert"></p>
+        <button type="submit" class="button button-primary" id="shelf-submit">保存</button>
+      </form>
+    </dialog>
+    <dialog id="terminal-dialog" aria-labelledby="terminal-title">
+      <div class="dialog-header"><h2 id="terminal-title">仓库终端</h2><button type="button" id="terminal-hide" class="button button-quiet">返回论文</button></div>
+      <label for="terminal-repo" class="visually-hidden">终端工作目录</label>
+      <select id="terminal-repo" aria-label="终端工作目录"></select>
+      <p id="terminal-path" dir="auto"></p>
+      <div id="terminal-screen" aria-label="交互式终端"></div>
+      <div class="terminal-keys" role="group" aria-label="终端快捷键">
+        <button type="button" data-key="interrupt">Ctrl-C</button><button type="button" data-key="escape">Esc</button>
+        <button type="button" data-key="tab">Tab</button><button type="button" data-key="up" aria-label="上一条命令">↑</button>
+        <button type="button" data-key="down" aria-label="下一条命令">↓</button><button type="button" data-key="enter">回车</button>
+      </div>
+      <div class="terminal-footer"><output id="terminal-status" role="status"></output><button type="button" class="button button-quiet" id="terminal-end">结束会话</button></div>
+    </dialog>
+  </body>
+</html>
