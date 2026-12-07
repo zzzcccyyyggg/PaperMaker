@@ -693,3 +693,78 @@ body:has(.passage-actions:not([hidden])) .reading-column { padding-bottom:9.5rem
 .git-commit-box:not([hidden]) { display:flex; align-items:center; gap:.45rem; padding-top:.35rem; border-top:1px solid var(--line); }
 .git-commit-box input { flex:1 1 auto; min-width:0; padding:.5rem .65rem; font-size:.9rem; }
 .git-commit-box .button { flex:none; min-height:2.45rem; white-space:nowrap; }
+
+/* --- Desktop Split-Screen (Left Paper + Right Docked Chat) --- */
+.desktop-split-btn { display: none; }
+.chat-resizer, .chat-dock { display: none; }
+
+@media (min-width: 48.01rem) {
+  #outline-toggle { display: inline-flex; min-height: 2.3rem; padding: .24rem .62rem; font-size: .85rem; }
+  body.outline-collapsed .outline-panel { display: none; }
+  body.outline-collapsed .workspace { grid-template-columns: minmax(0, 1fr); }
+  body.outline-collapsed .manuscript { border-inline-start: 0; }
+  body.outline-collapsed .view-navigation { left: 0; }
+}
+
+@media (min-width: 66rem) {
+  .desktop-split-btn { display: inline-flex; }
+  .desktop-split-btn[aria-pressed="true"] { background: var(--tint); border-color: var(--accent); color: var(--accent); }
+
+  body.chat-docked {
+    display: grid; grid-template-rows: auto minmax(0, 1fr);
+    height: 100dvh; overflow: hidden;
+  }
+  body.chat-docked .header-inner { width: 100%; max-width: none; padding-inline: 1.35rem; }
+  body.chat-docked .workspace {
+    width: 100%; max-width: none;
+    height: 100%; min-height: 0; overflow: hidden;
+    border-inline: 0;
+    grid-template-columns: var(--rail-width) minmax(0, 1fr) 6px var(--chat-dock-width, clamp(23rem, 37vw, 35rem));
+  }
+  body.chat-docked.outline-collapsed .workspace {
+    grid-template-columns: minmax(0, 1fr) 6px var(--chat-dock-width, clamp(23rem, 37vw, 35rem));
+  }
+  body.chat-docked .outline-panel { position: static; height: 100%; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; }
+  body.chat-docked .manuscript { height: 100%; overflow-y: auto; overscroll-behavior: contain; }
+  body.chat-docked .reading-column {
+    width: min(100%, 49rem);
+    padding: clamp(1.2rem, 2.6vw, 2.2rem) clamp(1.2rem, 3vw, 2.5rem) 7.5rem;
+  }
+  body.chat-docked .chat-resizer {
+    display: block; position: relative; cursor: col-resize; user-select: none; touch-action: none;
+    background: var(--canvas); border-inline: 1px solid var(--line);
+  }
+  body.chat-docked .chat-resizer::after {
+    position: absolute; inset: 50% auto auto 50%; width: 2px; height: 2.2rem; border-radius: 999px;
+    transform: translate(-50%, -50%); background: var(--strong-line); content: "";
+  }
+  body.chat-docked .chat-resizer:hover,
+  body.chat-docked .chat-resizer.is-dragging { background: var(--tint); }
+  body.chat-docked .chat-resizer:hover::after,
+  body.chat-docked .chat-resizer.is-dragging::after { background: var(--accent); }
+
+  body.chat-docked .chat-dock {
+    display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; overflow: hidden;
+    background: var(--surface);
+  }
+  body.chat-docked .chat-dock > #discussion-dialog {
+    position: static; inset: auto;
+    flex: 1 1 0; min-height: 0; overflow: hidden;
+    display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+    width: 100%; max-width: none; height: 100%; max-height: 100%;
+    margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none;
+    background: var(--surface); color: var(--ink);
+  }
+  body.chat-docked #discussion-dialog .chat-stage { min-height: 0; overflow: hidden; }
+  body.chat-docked #discussion-dialog #chat-scroll { min-height: 0; overflow-y: auto; padding-inline: .95rem; }
+  body.chat-docked #discussion-dialog .discussion-heading { padding: .65rem .95rem; }
+  body.chat-docked #discussion-dialog .discussion-compose { max-height: 46dvh; padding: .6rem .95rem .75rem; }
+  body.chat-docked #discussion-dialog #pick-more { display: none; }
+
+  body.chat-docked .view-navigation {
+    left: var(--rail-width);
+    right: calc(var(--chat-dock-width, clamp(23rem, 37vw, 35rem)) + 6px);
+  }
+  body.chat-docked.outline-collapsed .view-navigation { left: 0; }
+  body.is-resizing-chat { user-select: none; cursor: col-resize; }
+}

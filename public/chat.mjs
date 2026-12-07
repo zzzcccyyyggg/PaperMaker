@@ -24,13 +24,93 @@ function button(label,fn){
   const node=document.createElement('button');node.type='button';node.className='button button-outline';node.textContent=label;node.onclick=fn;return node;
 }
 const shellQuote=s=>"'"+s.replaceAll("'","'\"'\"'")+"'";
-export function chatPanel({api,current,neighbors,locateFile,openFile,report,notice}){
-  const dialog=el('discussion-dialog'), picker=el('discussion-picker'), previewDialog=el('file-preview-dialog'), question=el('question'), compose=el('discussion-compose'), chatScroll=el('chat-scroll');
-  let sshUrl=null,terminalTarget=null,activeWorkspace=null,activeFileRef=null,previewState=null,previewEpoch=0;
+export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutChange,report,notice}){
+  const dialog=el('discussion-dialog'), dialogHome=dialog.parentNode, dock=el('chat-dock'), resizer=el('chat-resizer'), splitBtn=el('split-chat-toggle'), navChatBtn=el('open-discussion');
+  const picker=el('discussion-picker'), previewDialog=el('file-preview-dialog'), question=el('question'), compose=el('discussion-compose'), chatScroll=el('chat-scroll');
+  const desktopQuery=window.matchMedia('(min-width: 66rem)');
+  let sshUrl=null,terminalTarget=null,activeWorkspace=null,activeFileRef=null,previewState=null,previewEpoch=0,docked=false;
   let projectId='',chosen=null,choices=[],materials=[],epoch=0,running=null,live=false,posting=false;
   let composeCollapsed=false,userToggledCompose=false,historyLimit=32,pendingStartedAt=0,pendingTimer=null,lastPendingPreview='';
+  const isOpen=()=>docked || dialog.open;
   const base=(id=projectId)=>'/api/mobile/projects/'+encodeURIComponent(id);
   const chosenCwd=()=>{try{return chosen?.route?JSON.parse(chosen.route).cwd || '':'';}catch{return '';}};
+  function syncDockUI(){
+    el('chat-close').textContent=docked?'收起对话':'返回阅读';
+    if(splitBtn)splitBtn.setAttribute('aria-pressed',String(docked));
+    if(navChatBtn)navChatBtn.setAttribute('aria-pressed',String(docked));
+  }
+  function onPanelClosed(){
+    epoch++;posting=false;running=null;clearPendingCard();hideFileRef();persist();
+  }
+  function mountDocked(){
+    if(docked)return;
+    if(dialog.open)dialog.close();
+    dock.append(dialog);
+    dock.hidden=false;resizer.hidden=false;
+    docked=true;
+    document.body.classList.add('chat-docked');
+    syncDockUI();
+    onLayoutChange?.();
+  }
+  function unmountDocked(teardown=true){
+    if(!docked)return;
+    docked=false;
+    document.body.classList.remove('chat-docked');
+    dock.hidden=true;resizer.hidden=true;
+    dialogHome.append(dialog);
+    syncDockUI();
+    if(teardown)onPanelClosed();
+    onLayoutChange?.();
+  }
+  function closePanel(remember=true){
+    if(docked){
+      if(remember)localStorage.setItem('paper-mobile:desktop-chat','0');
+      unmountDocked(true);
+    }else if(dialog.open){
+      dialog.close();
+    }
+  }
+  // Restore saved desktop chat dock width & wire draggable resizer
+  const savedDockWidth=Number(localStorage.getItem('paper-mobile:chat-width'));
+  if(savedDockWidth>=320 && savedDockWidth<=760){
+    document.documentElement.style.setProperty('--chat-dock-width',savedDockWidth+'px');
+  }
+  if(resizer){
+    let dragging=false;
+    const applyWidth=px=>{
+      const max=Math.min(760,Math.max(360,Math.round(window.innerWidth*0.58)));
+      const clamped=Math.max(320,Math.min(max,Math.round(px)));
+      document.documentElement.style.setProperty('--chat-dock-width',clamped+'px');
+      return clamped;
+    };
+    resizer.addEventListener('pointerdown',e=>{
+      if(!docked)return;
+      dragging=true;
+      resizer.setPointerCapture(e.pointerId);
+      resizer.classList.add('is-dragging');
+      document.body.classList.add('is-resizing-chat');
+    });
+    resizer.addEventListener('pointermove',e=>{
+      if(!dragging)return;
+      applyWidth(window.innerWidth-e.clientX);
+    });
+    const finishDrag=e=>{
+      if(!dragging)return;
+      dragging=false;
+      resizer.classList.remove('is-dragging');
+      document.body.classList.remove('is-resizing-chat');
+      const w=applyWidth(window.innerWidth-e.clientX);
+      localStorage.setItem('paper-mobile:chat-width',String(w));
+      onLayoutChange?.();
+    };
+    resizer.addEventListener('pointerup',finishDrag);
+    resizer.addEventListener('pointercancel',finishDrag);
+    resizer.addEventListener('dblclick',()=>{
+      document.documentElement.style.removeProperty('--chat-dock-width');
+      localStorage.removeItem('paper-mobile:chat-width');
+      onLayoutChange?.();
+    });
+  }
   const formatElapsed=ms=>{
     const sec=Math.max(0,Math.floor(ms/1000));
     const m=Math.floor(sec/60), s=sec%60;
@@ -72,7 +152,7 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,report,noti
     if(!pendingTimer){
       pendingTimer=setInterval(()=>{
         const t=el('pending-timer');
-        if(!running || !dialog.open || !t){stopPendingTimer();return;}
+        if(!running || !isOpen() || !t){stopPendingTimer();return;}
         t.textContent=formatElapsed(Date.now()-pendingStartedAt);
       },1000);
     }
@@ -287,7 +367,7 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,report,noti
     if(r.running && follow)void watch(d.id,r.running,n).catch(e=>{if(n===epoch)status(e.message);});
   }
   async function watch(d,id,n){
-    while(n===epoch && chosen?.id===d && dialog.open){
+    while(n===epoch && chosen?.id===d && isOpen()){
       const j=await api(base()+'/turns/'+encodeURIComponent(id));
       if(n!==epoch)return;
       if(j.status!=='running'){running=null;clearPendingCard();await history(n,false,'preserve');if(j.error)status(j.error);return;}
@@ -302,9 +382,27 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,report,noti
     chosen=choices.find(d=>d.id===r.selected) || choices.find(d=>d.pinned) || choices.find(d=>d.agent===agent && d.thread===previous) || null;
     return true;
   }
-  async function open(attach=false){
-    loadProject();if(attach)add([selectedItem()]);
-    const n=++epoch;if(!dialog.open)dialog.showModal();el('materials').open=false;
+  async function open(attach=false,{auto=false}={}){
+    loadProject();
+    if(desktopQuery.matches){
+      const alreadyDocked=docked;
+      if(!alreadyDocked){
+        mountDocked();
+        if(!auto)localStorage.setItem('paper-mobile:desktop-chat','1');
+      }
+      if(attach){
+        add([selectedItem()]);
+        userToggledCompose=true;setComposeCollapsed(false,true);
+        if(alreadyDocked && (chosen || choices.length)){question.focus();return;}
+      }else if(alreadyDocked && chosen && !auto){
+        question.focus();return;
+      }
+    }else{
+      if(docked)unmountDocked(false);
+      if(attach)add([selectedItem()]);
+      if(!dialog.open)dialog.showModal();
+    }
+    const n=++epoch;el('materials').open=false;
     userToggledCompose=attach;if(attach)composeCollapsed=false;
     running=null;live=false;terminalTarget=null;activeWorkspace=null;posting=true;controls();el('messages').replaceChildren();updateBottomButton();status('读取对话…');
     try{
@@ -314,8 +412,17 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,report,noti
     }catch(e){if(n===epoch)status(e.message);}
     finally{if(n===epoch){posting=false;controls();}}
   }
+  async function toggle(){
+    if(desktopQuery.matches && docked){closePanel(true);return;}
+    await open(false);
+  }
+  async function autoOpenDesktop(){
+    if(!desktopQuery.matches)return;
+    if(localStorage.getItem('paper-mobile:desktop-chat')==='0')return;
+    await open(false,{auto:true});
+  }
   async function use(row){
-    if(!dialog.open || (row.project && row.project!==projectId))return;
+    if(!isOpen() || (row.project && row.project!==projectId))return;
     const n=++epoch;chosen=row;historyLimit=32;userToggledCompose=false;running=null;live=false;terminalTarget=null;activeWorkspace=null;clearPendingCard();posting=true;controls();
     if(picker.open)picker.close();el('messages').replaceChildren();updateBottomButton();status('读取原会话…');
     try{await api(url(row)+'/settings',{select:true});if(n===epoch)await history(n);}
@@ -405,9 +512,15 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,report,noti
   el('ask-explain').onclick=()=>suggest('这句话是什么意思？请结合我们之前的讨论解释一下。');
   el('ask-origin').onclick=()=>suggest('这句话的出处是什么？请给出能核对的文献或原文。如果现有材料不足，请说明。');
   question.oninput=persist;
+  question.addEventListener('keydown',e=>{if((e.ctrlKey || e.metaKey) && e.key==='Enter'){e.preventDefault();action(send)();}});
   el('pick-discussion').onclick=action(pick);el('picker-close').onclick=()=>picker.close();
-  el('chat-close').onclick=el('pick-more').onclick=()=>dialog.close();
-  dialog.addEventListener('close',()=>{epoch++;posting=false;running=null;clearPendingCard();hideFileRef();persist();});
+  el('chat-close').onclick=()=>closePanel(true);
+  el('pick-more').onclick=()=>closePanel(false);
+  dialog.addEventListener('close',onPanelClosed);
+  desktopQuery.addEventListener('change',()=>{
+    if(!desktopQuery.matches && docked)unmountDocked(true);
+    else if(desktopQuery.matches && !docked && !dialog.open && projectId && localStorage.getItem('paper-mobile:desktop-chat')!=='0')void open(false,{auto:true});
+  });
   el('bind-host').onclick=action(()=>create(true),pickerStatus);el('create-discussion').onclick=action(()=>create(false),pickerStatus);
   el('rename-discussion').onclick=action(()=>settings({title:el('discussion-name').value}),pickerStatus);
   el('pin-discussion').onclick=action(()=>settings({pinned:!chosen.pinned}),pickerStatus);
@@ -450,9 +563,9 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,report,noti
     if(!activeFileRef?.paperFile || !openFile)return;
     const {paperFile,line}=activeFileRef;
     hideFileRef();
-    dialog.close();
+    if(!docked)closePanel(false);
     await openFile(paperFile,line);
   });
-  return {open,async openWithDraft(text){loadProject();question.value=text;persist();userToggledCompose=true;composeCollapsed=false;await open(false);setComposeCollapsed(false,true);question.focus();},addSelection(){add([selectedItem()]);notice('已加入本次对话的摘录。');},loadProject,
-    reset(){if(previewDialog.open)previewDialog.close();if(picker.open)picker.close();if(dialog.open)dialog.close();clearPendingCard();hideFileRef();persist();epoch++;historyLimit=32;projectId='';chosen=null;materials=[];renderMaterials();}};
+  return {open,toggle,autoOpenDesktop,async openWithDraft(text){loadProject();question.value=text;persist();userToggledCompose=true;composeCollapsed=false;await open(false);setComposeCollapsed(false,true);question.focus();},addSelection(){add([selectedItem()]);notice('已加入本次对话的摘录。');},loadProject,
+    reset(){if(previewDialog.open)previewDialog.close();if(picker.open)picker.close();if(docked)unmountDocked(true);else if(dialog.open)dialog.close();clearPendingCard();hideFileRef();persist();epoch++;historyLimit=32;projectId='';chosen=null;materials=[];renderMaterials();}};
 }

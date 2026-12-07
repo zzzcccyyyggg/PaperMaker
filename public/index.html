@@ -37,6 +37,7 @@
           </div>
         </div>
         <div class="header-actions">
+          <button type="button" class="button button-quiet desktop-split-btn" id="split-chat-toggle" aria-pressed="false">分屏对话</button>
           <button type="button" class="button button-quiet" id="git-open" aria-haspopup="dialog">改动<span id="git-badge"></span></button>
           <button type="button" class="button button-quiet" id="terminal-open" aria-haspopup="dialog">终端</button>
           <a class="button button-quiet" id="native-link" href="/?workspace=1" aria-label="打开 Papilot 工作台">工作台</a>
@@ -147,6 +148,8 @@
           </aside>
         </div>
       </main>
+      <div id="chat-resizer" class="chat-resizer" role="separator" aria-orientation="vertical" aria-label="拖动调整右侧对话宽度，双击恢复默认" hidden></div>
+      <aside id="chat-dock" class="chat-dock" aria-label="右侧对话栏" hidden></aside>
     </div>
 
     <div id="editor-home" hidden>
