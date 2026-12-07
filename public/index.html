@@ -268,6 +268,7 @@
           <code id="file-ref-path"></code>
           <div class="file-ref-actions">
             <button type="button" id="file-ref-open" class="button button-outline" hidden>跳到正文</button>
+            <button type="button" id="file-ref-media" class="button button-outline" hidden>查看图片</button>
             <button type="button" id="file-ref-preview" class="button button-outline" hidden>查看代码</button>
             <a id="file-ref-pdf" class="button button-outline" target="_blank" rel="noopener" hidden>打开 PDF</a>
             <button type="button" id="file-ref-copy" class="button button-quiet">复制路径</button>
@@ -327,6 +328,34 @@
       <button type="button" id="file-preview-prev" class="button button-quiet preview-pager" hidden>↑ 加载上 120 行</button>
       <div id="file-preview-code" class="preview-code" dir="ltr"></div>
       <button type="button" id="file-preview-next" class="button button-quiet preview-pager" hidden>↓ 加载下 120 行</button>
+    </dialog>
+    <dialog id="media-preview-dialog" class="project-dialog preview-dialog media-dialog" aria-labelledby="media-preview-title">
+      <div class="dialog-header">
+        <h2 id="media-preview-title">图片预览</h2>
+        <div class="button-group">
+          <a id="media-preview-pdf" class="button button-outline" target="_blank" rel="noopener noreferrer" hidden>打开原 PDF</a>
+          <button type="button" id="media-preview-close" class="button button-quiet">关闭</button>
+        </div>
+      </div>
+      <div class="media-toolbar">
+        <span id="media-preview-meta" class="shelf-meta"></span>
+        <div class="media-controls">
+          <div id="media-page-controls" class="media-ctrl-group" hidden>
+            <button type="button" id="media-page-prev" class="button button-outline">上一页</button>
+            <span id="media-page-label" class="pdf-page">1 / 1</span>
+            <button type="button" id="media-page-next" class="button button-outline">下一页</button>
+          </div>
+          <div class="media-ctrl-group">
+            <button type="button" id="media-zoom-out" class="button button-outline" aria-label="缩小">−</button>
+            <button type="button" id="media-zoom-fit" class="button button-outline" aria-label="适应窗口">适应</button>
+            <button type="button" id="media-zoom-in" class="button button-outline" aria-label="放大">＋</button>
+          </div>
+        </div>
+      </div>
+      <p id="media-preview-status" class="status" role="status"></p>
+      <div id="media-preview-stage" class="media-stage is-fit">
+        <img id="media-preview-img" class="media-stage-img" alt="">
+      </div>
     </dialog>
     <dialog id="git-dialog" class="project-dialog preview-dialog git-dialog" aria-labelledby="git-title">
       <div class="dialog-header">

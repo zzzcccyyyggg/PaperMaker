@@ -1,5 +1,5 @@
 import { hostPicker, workspaceLocation } from './host-picker.mjs';
-import { renderMarkdown, shortenFilePath } from './chat-markdown.mjs';
+import { isPreviewableMediaPath, renderMarkdown, shortenFilePath } from './chat-markdown.mjs';
 
 const el = id => document.getElementById(id);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -26,9 +26,9 @@ function button(label,fn){
 const shellQuote=s=>"'"+s.replaceAll("'","'\"'\"'")+"'";
 export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutChange,report,notice}){
   const dialog=el('discussion-dialog'), dialogHome=dialog.parentNode, dock=el('chat-dock'), resizer=el('chat-resizer'), splitBtn=el('split-chat-toggle'), navChatBtn=el('open-discussion');
-  const picker=el('discussion-picker'), previewDialog=el('file-preview-dialog'), question=el('question'), compose=el('discussion-compose'), chatScroll=el('chat-scroll');
+  const picker=el('discussion-picker'), previewDialog=el('file-preview-dialog'), mediaDialog=el('media-preview-dialog'), question=el('question'), compose=el('discussion-compose'), chatScroll=el('chat-scroll');
   const desktopQuery=window.matchMedia('(min-width: 66rem)');
-  let sshUrl=null,terminalTarget=null,activeWorkspace=null,activeFileRef=null,previewState=null,previewEpoch=0,docked=false;
+  let sshUrl=null,terminalTarget=null,activeWorkspace=null,activeFileRef=null,previewState=null,previewEpoch=0,mediaState=null,mediaEpoch=0,mediaVersion=0,autoScrollUntil=0,docked=false;
   let projectId='',chosen=null,choices=[],materials=[],epoch=0,running=null,live=false,posting=false;
   let composeCollapsed=false,userToggledCompose=false,historyLimit=32,pendingStartedAt=0,pendingTimer=null,lastPendingPreview='';
   const isOpen=()=>docked || dialog.open;
@@ -188,23 +188,179 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     activeFileRef=null;
     el('file-ref-bar').hidden=true;
     el('file-ref-open').hidden=true;
+    el('file-ref-media').hidden=true;
     el('file-ref-preview').hidden=true;
     el('file-ref-pdf').hidden=true;
     el('file-ref-pdf').removeAttribute('href');
     el('file-ref-path').textContent='';
   }
+  function mediaImageUrl(filePath,{page=1,scale=1200}={}){
+    const qs=new URLSearchParams({path:filePath});
+    if(/\.pdf$/i.test(filePath || '')){qs.set('page',String(page));qs.set('scale',String(scale));}
+    if(mediaVersion)qs.set('v',String(mediaVersion));
+    return url()+'/file-image?'+qs;
+  }
+  function mediaPdfUrl(filePath){
+    return url()+'/file-pdf?'+new URLSearchParams({path:filePath});
+  }
+  function mediaBadge(filePath){
+    const m=/\.([a-z0-9]+)$/i.exec(filePath || '');
+    return (m?m[1]:'IMG').toUpperCase();
+  }
   function showFileRef(info){
     const paperFile=locateFile?.(info.path) || null;
     const isPdf=/\.pdf$/i.test(info.path || '');
-    activeFileRef={...info,paperFile,isPdf};
+    const isSvg=/\.svg$/i.test(info.path || '');
+    const isMedia=isPreviewableMediaPath(info.path);
+    activeFileRef={...info,paperFile,isPdf,isMedia};
     const suffix=info.line?':'+info.line+(info.endLine?'–'+info.endLine:''):'';
     el('file-ref-path').textContent=shortenFilePath(info.path,chosenCwd())+suffix;
     el('file-ref-open').hidden=!paperFile;
-    el('file-ref-preview').hidden=!chosen || isPdf;
+    el('file-ref-media').hidden=!chosen || !isMedia;
+    el('file-ref-preview').hidden=!chosen || (isMedia && !isSvg);
     const pdfLink=el('file-ref-pdf');
     pdfLink.hidden=!chosen || !isPdf;
-    if(chosen && isPdf)pdfLink.href=url()+'/file-pdf?'+new URLSearchParams({path:info.path});
+    if(chosen && isPdf)pdfLink.href=mediaPdfUrl(info.path);
     el('file-ref-bar').hidden=false;
+  }
+  const ZOOM_STEPS=[75,100,125,150,200,250,300];
+  function applyMediaZoom(){
+    const stage=el('media-preview-stage'), img=el('media-preview-img'), fitBtn=el('media-zoom-fit');
+    if(!mediaState || !stage || !img)return;
+    const z=mediaState.zoom;
+    if(z==='fit'){
+      stage.classList.add('is-fit');
+      img.style.width='';
+      fitBtn.textContent='适应';
+    }else{
+      stage.classList.remove('is-fit');
+      const base=Math.max(stage.clientWidth-24,320);
+      img.style.width=Math.round(base*(z/100))+'px';
+      fitBtn.textContent=z+'%';
+    }
+  }
+  function syncMediaPageControls(){
+    const box=el('media-page-controls');
+    if(!mediaState || mediaState.pages<=1){box.hidden=true;return;}
+    box.hidden=false;
+    el('media-page-label').textContent=mediaState.page+' / '+mediaState.pages;
+    el('media-page-prev').disabled=mediaState.page<=1;
+    el('media-page-next').disabled=mediaState.page>=mediaState.pages;
+  }
+  function loadMediaLightboxImage(){
+    if(!chosen || !mediaState)return;
+    const seq=mediaState.seq, img=el('media-preview-img');
+    el('media-preview-status').textContent=mediaState.isPdf?'正在渲染高清页…':'正在加载图片…';
+    img.classList.add('is-loading');
+    img.onload=()=>{
+      if(!mediaState || mediaState.seq!==seq)return;
+      img.classList.remove('is-loading');
+      el('media-preview-status').textContent='';
+      applyMediaZoom();
+    };
+    img.onerror=()=>{
+      if(!mediaState || mediaState.seq!==seq)return;
+      img.classList.remove('is-loading');
+      el('media-preview-status').textContent=mediaState.isPdf?'无法渲染该 PDF 页面，可点击右上角「打开原 PDF」。':'无法加载该图片文件。';
+    };
+    img.alt=mediaState.basename || '图片预览';
+    img.src=mediaImageUrl(mediaState.path,{page:mediaState.page,scale:2000});
+  }
+  async function openMediaLightbox(info){
+    if(!chosen || !info?.path)return;
+    const seq=++mediaEpoch;
+    const isPdf=/\.pdf$/i.test(info.path);
+    mediaState={seq,path:info.path,basename:info.basename || info.path.split('/').pop() || '图片预览',isPdf,page:1,pages:1,zoom:'fit'};
+    el('media-preview-title').textContent=mediaState.basename;
+    el('media-preview-meta').textContent=shortenFilePath(info.path,chosenCwd());
+    const pdfLink=el('media-preview-pdf');
+    pdfLink.hidden=!isPdf;
+    if(isPdf)pdfLink.href=mediaPdfUrl(info.path);
+    else pdfLink.removeAttribute('href');
+    syncMediaPageControls();
+    if(!mediaDialog.open)mediaDialog.showModal();
+    applyMediaZoom();
+    loadMediaLightboxImage();
+    try{
+      const meta=await api(url()+'/file-media-info?'+new URLSearchParams({path:info.path}));
+      if(!mediaState || mediaState.seq!==seq || !mediaDialog.open)return;
+      mediaState.pages=meta.pages || 1;
+      if(meta.relativePath)el('media-preview-meta').textContent=meta.relativePath+(mediaState.pages>1?' · 共 '+mediaState.pages+' 页':'');
+      syncMediaPageControls();
+    }catch{ /* image load handler already reports failure if unreachable */ }
+  }
+  function appendMediaCards(wrap,items,{eager=false}={}){
+    if(!chosen || !items.length)return;
+    const list=document.createElement('div');
+    list.className='chat-media-list';
+    for(const item of items.slice(0,6)){
+      const isPdf=/\.pdf$/i.test(item.path);
+      const card=document.createElement('figure');
+      card.className='chat-media-card';
+      const head=document.createElement('figcaption');
+      head.className='chat-media-head';
+      const titleWrap=document.createElement('span');
+      titleWrap.className='chat-media-title';
+      const badge=document.createElement('span');
+      badge.className='chat-media-badge';
+      badge.textContent=mediaBadge(item.path);
+      const name=document.createElement('span');
+      name.className='chat-media-name';
+      name.textContent=item.basename;
+      name.title=shortenFilePath(item.path,chosenCwd());
+      titleWrap.append(badge,name);
+      const actions=document.createElement('span');
+      actions.className='chat-media-actions';
+      const zoomBtn=document.createElement('button');
+      zoomBtn.type='button';zoomBtn.className='chat-media-btn';zoomBtn.textContent='放大';
+      zoomBtn.onclick=()=>void openMediaLightbox(item);
+      actions.append(zoomBtn);
+      if(isPdf){
+        const rawLink=document.createElement('a');
+        rawLink.className='chat-media-btn';rawLink.textContent='原 PDF';
+        rawLink.href=mediaPdfUrl(item.path);rawLink.target='_blank';rawLink.rel='noopener noreferrer';
+        actions.append(rawLink);
+      }
+      const toggleBtn=document.createElement('button');
+      toggleBtn.type='button';toggleBtn.className='chat-media-btn';toggleBtn.textContent='收起';
+      toggleBtn.onclick=()=>{
+        const collapsed=card.classList.toggle('is-collapsed');
+        toggleBtn.textContent=collapsed?'展开':'收起';
+        updateBottomButton();
+      };
+      actions.append(toggleBtn);
+      head.append(titleWrap,actions);
+
+      const stage=document.createElement('button');
+      stage.type='button';stage.className='chat-media-stage';
+      stage.setAttribute('aria-label','放大查看 '+item.basename);
+      stage.onclick=()=>void openMediaLightbox(item);
+      const hint=document.createElement('span');
+      hint.className='chat-media-loading';
+      hint.textContent=isPdf?'正在渲染 PDF 预览…':'正在加载图片…';
+      const img=document.createElement('img');
+      img.className='chat-media-img';
+      img.loading=eager?'eager':'lazy';
+      img.decoding='async';
+      img.alt=item.label || item.basename;
+      img.onload=()=>{
+        const stick=isNearBottom() || Date.now()<autoScrollUntil;
+        card.classList.add('is-loaded');
+        hint.remove();
+        if(stick)chatScroll.scrollTop=chatScroll.scrollHeight;
+        updateBottomButton();
+      };
+      img.onerror=()=>{
+        card.remove();
+        if(!list.childElementCount)list.remove();
+        updateBottomButton();
+      };
+      img.src=mediaImageUrl(item.path,{page:1,scale:1200});
+      stage.append(hint,img);
+      card.append(head,stage);
+      list.append(card);
+    }
+    if(list.childElementCount)wrap.append(list);
   }
   async function loadFilePreview(opts={}){
     if(!chosen || !activeFileRef)return;
@@ -303,7 +459,7 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     if(!userToggledCompose)setComposeCollapsed(Boolean(live && !question.value.trim() && !materials.length));
     else setComposeCollapsed(composeCollapsed);
   }
-  function message(m){
+  function message(m,opts={}){
     const wrap=document.createElement('section'),head=document.createElement('div'),label=document.createElement('span');
     wrap.dataset.role=m.role;head.className='msg-head';label.className='msg-role';
     label.textContent=m.role==='user'?'你':m.role==='status'?'状态':names[chosen?.agent] || '助手';
@@ -317,8 +473,15 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     wrap.append(head);
     if(m.role==='assistant'){
       const body=document.createElement('div');body.className='md-body';body.dir='auto';
-      renderMarkdown(body,m.text,{workspaceCwd:chosenCwd(),onFileClick:showFileRef,onCopy:copyFeedback});
+      const seenMedia=new Set(), mediaItems=[];
+      renderMarkdown(body,m.text,{workspaceCwd:chosenCwd(),onFileClick:showFileRef,onCopy:copyFeedback,onMediaRef:(info,label)=>{
+        const key=info.path.trim();
+        if(!key || seenMedia.has(key))return;
+        seenMedia.add(key);
+        mediaItems.push({...info,label:label || info.basename});
+      }});
       wrap.append(body);
+      if(mediaItems.length)appendMediaCards(wrap,mediaItems,{eager:Boolean(opts.eagerMedia)});
     }else{
       const body=document.createElement('div');body.className=m.role==='user'?'msg-user':'msg-status';body.dir='auto';
       body.textContent=m.text;
@@ -360,11 +523,11 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
       more.onclick=action(async()=>{more.disabled=true;more.textContent='正在读取更早消息…';historyLimit=Math.min(256,historyLimit*2);await history(epoch,true,'prepend');});
       el('messages').append(more);
     }
-    r.messages.forEach(message);
+    r.messages.forEach((m,idx)=>message(m,{eagerMedia:idx>=r.messages.length-3}));
     if(r.running)updatePending(r.progress);
     if(scrollMode==='prepend')chatScroll.scrollTop=Math.max(0,chatScroll.scrollHeight-prevHeight+prevTop);
     else if(scrollMode==='preserve' && !wasAtBottom)chatScroll.scrollTop=Math.min(prevTop,chatScroll.scrollHeight);
-    else chatScroll.scrollTop=chatScroll.scrollHeight;
+    else {autoScrollUntil=Date.now()+2600;chatScroll.scrollTop=chatScroll.scrollHeight;}
     updateBottomButton();
     status(r.running?'正在回答，可返回阅读。':r.warning || (live?'原会话正在主机终端打开，可在「主机终端」复制问题和摘录。':activeWorkspace===false?'已接回历史工作区。这里可用原对话和摘录继续讨论。':''));
     if(r.running && follow)void watch(d.id,r.running,n).catch(e=>{if(n===epoch)status(e.message);});
@@ -373,7 +536,7 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     while(n===epoch && chosen?.id===d && isOpen()){
       const j=await api(base()+'/turns/'+encodeURIComponent(id));
       if(n!==epoch)return;
-      if(j.status!=='running'){running=null;clearPendingCard();await history(n,false,'preserve');if(j.error)status(j.error);return;}
+      if(j.status!=='running'){running=null;mediaVersion++;clearPendingCard();await history(n,false,'preserve');if(j.error)status(j.error);return;}
       if(j.progress)updatePending(j.progress);
       await wait(950);
     }
@@ -539,16 +702,46 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
   },pickerStatus);
   el('add-neighbors').onclick=action(()=>add(neighbors()));el('add-evidence').onclick=action(()=>{const c=current();if(!c.evidence)throw new Error('这段没有可附带的引用材料。');add([{label:'引用材料',file:c.file,line:c.entry.line,text:c.evidence}]);});
   el('ask-send').onclick=action(send);el('ask-stop').onclick=action(()=>running && api(base()+'/turns/'+running+'/stop',{}));
-  el('chat-refresh').onclick=action(()=>chosen && history(++epoch,true,'preserve'));
+  el('chat-refresh').onclick=action(()=>{if(!chosen)return;mediaVersion++;return history(++epoch,true,'preserve');});
   el('compose-toggle').onclick=()=>{const next=!composeCollapsed;setComposeCollapsed(next,true);if(!next)question.focus();};
   chatScroll.addEventListener('scroll',updateBottomButton,{passive:true});
   el('chat-bottom').onclick=()=>{chatScroll.scrollTo({top:chatScroll.scrollHeight,behavior:'smooth'});};
   el('terminal-handoff').onclick=handoff;el('copy-resume').onclick=action(()=>copy(el('resume-command').textContent));
   el('copy-question').onclick=action(()=>copy([question.value.trim(),...materials.map(m=>m.file+' L'+m.line+'\n'+m.text)].filter(Boolean).join('\n\n')));
   el('file-ref-close').onclick=hideFileRef;
+  el('file-ref-media').onclick=action(()=>activeFileRef && openMediaLightbox(activeFileRef));
   el('file-ref-preview').onclick=action(()=>loadFilePreview());
   el('file-preview-close').onclick=()=>previewDialog.close();
   previewDialog.addEventListener('close',()=>{previewEpoch++;previewState=null;});
+  el('media-preview-close').onclick=()=>mediaDialog.close();
+  mediaDialog.addEventListener('close',()=>{mediaEpoch++;mediaState=null;const img=el('media-preview-img');if(img){img.onload=img.onerror=null;img.removeAttribute('src');}});
+  el('media-zoom-in').onclick=()=>{
+    if(!mediaState)return;
+    const cur=mediaState.zoom==='fit'?100:mediaState.zoom;
+    mediaState.zoom=ZOOM_STEPS.find(z=>z>cur) || ZOOM_STEPS.at(-1);
+    applyMediaZoom();
+  };
+  el('media-zoom-out').onclick=()=>{
+    if(!mediaState)return;
+    if(mediaState.zoom==='fit')return;
+    const prev=[...ZOOM_STEPS].reverse().find(z=>z<mediaState.zoom);
+    mediaState.zoom=prev || 'fit';
+    applyMediaZoom();
+  };
+  el('media-zoom-fit').onclick=()=>{if(!mediaState)return;mediaState.zoom='fit';applyMediaZoom();};
+  el('media-preview-img').onclick=()=>{
+    if(!mediaState)return;
+    mediaState.zoom=mediaState.zoom==='fit'?175:'fit';
+    applyMediaZoom();
+  };
+  el('media-page-prev').onclick=()=>{
+    if(!mediaState || mediaState.page<=1)return;
+    mediaState.page--;syncMediaPageControls();loadMediaLightboxImage();
+  };
+  el('media-page-next').onclick=()=>{
+    if(!mediaState || mediaState.page>=mediaState.pages)return;
+    mediaState.page++;syncMediaPageControls();loadMediaLightboxImage();
+  };
   el('file-preview-prev').onclick=action(()=>previewState && loadFilePreview({start:Math.max(1,previewState.startLine-120)}));
   el('file-preview-next').onclick=action(()=>previewState && loadFilePreview({start:previewState.endLine+1}));
   el('file-preview-copy').onclick=action(()=>{
@@ -570,5 +763,5 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     await openFile(paperFile,line);
   });
   return {open,toggle,autoOpenDesktop,async openWithDraft(text){loadProject();question.value=text;persist();userToggledCompose=true;composeCollapsed=false;await open(false);setComposeCollapsed(false,true);question.focus();},addSelection(){add([selectedItem()]);notice('已加入本次对话的摘录。');},loadProject,
-    reset(){if(previewDialog.open)previewDialog.close();if(picker.open)picker.close();if(docked)unmountDocked(true);else if(dialog.open)dialog.close();clearPendingCard();hideFileRef();persist();epoch++;historyLimit=32;projectId='';chosen=null;materials=[];renderMaterials();}};
+    reset(){if(previewDialog.open)previewDialog.close();if(mediaDialog.open)mediaDialog.close();if(picker.open)picker.close();if(docked)unmountDocked(true);else if(dialog.open)dialog.close();clearPendingCard();hideFileRef();persist();epoch++;historyLimit=32;projectId='';chosen=null;materials=[];renderMaterials();}};
 }

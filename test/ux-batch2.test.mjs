@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import Fastify from 'fastify';
-import { normalizeRoots, readCodePreview, resolveScopedPdf } from '../lib/file-preview.mjs';
+import { normalizeRoots, readCodePreview, resolveScopedMedia, resolveScopedPdf } from '../lib/file-preview.mjs';
 import { registerReading } from '../lib/reading-jobs.mjs';
 import { extractLatexErrors } from '../public/pdf.mjs';
 
@@ -127,6 +127,50 @@ test('discussions support scoped file preview, history pagination, live progress
   assert.equal(pdfResp.statusCode, 200);
   assert.match(pdfResp.headers['content-type'], /application\/pdf/);
   assert.ok(pdfResp.rawPayload.subarray(0, 5).toString('ascii') === '%PDF-');
+
+  // Scoped media preview (PNG + PDF-to-PNG + leading root basename relative resolution + ETag 304)
+  const png1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=', 'base64');
+  await fs.mkdir(path.join(work, 'figures'), { recursive: true });
+  await fs.writeFile(path.join(work, 'figures', 'chart.png'), png1x1);
+  const minimalPdf = Buffer.from(
+    '%PDF-1.4\n1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 120 80] >>endobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \ntrailer<< /Size 4 /Root 1 0 R >>\nstartxref\n184\n%%EOF\n',
+    'ascii',
+  );
+  await fs.writeFile(path.join(work, 'figures', 'fig1.pdf'), minimalPdf);
+
+  const pngInfo = await api(`/discussions/${discussionId}/file-media-info?path=${encodeURIComponent('work/figures/chart.png')}`);
+  assert.equal(pngInfo.statusCode, 200);
+  assert.equal(pngInfo.json().kind, 'image');
+  assert.equal(pngInfo.json().pages, 1);
+
+  const pngImg = await api(`/discussions/${discussionId}/file-image?path=${encodeURIComponent('figures/chart.png')}`);
+  assert.equal(pngImg.statusCode, 200);
+  assert.match(pngImg.headers['content-type'], /image\/png/);
+  assert.equal(pngImg.rawPayload.equals(png1x1), true);
+  assert.ok(pngImg.headers.etag);
+
+  const pngNotMod = await app.inject({
+    method: 'GET',
+    url: `/api/mobile/projects/p/discussions/${discussionId}/file-image?path=${encodeURIComponent('figures/chart.png')}`,
+    headers: { 'if-none-match': pngImg.headers.etag },
+  });
+  assert.equal(pngNotMod.statusCode, 304);
+
+  const pdfMeta = await api(`/discussions/${discussionId}/file-media-info?path=${encodeURIComponent('work/figures/fig1.pdf')}`);
+  assert.equal(pdfMeta.statusCode, 200);
+  assert.equal(pdfMeta.json().kind, 'pdf');
+  assert.equal(pdfMeta.json().pages, 1);
+
+  const pdfPng = await api(`/discussions/${discussionId}/file-image?path=${encodeURIComponent('work/figures/fig1.pdf')}&page=1&scale=600`);
+  assert.equal(pdfPng.statusCode, 200);
+  assert.match(pdfPng.headers['content-type'], /image\/png/);
+  assert.deepEqual(pdfPng.rawPayload.subarray(0, 4), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+  const badMedia = await api(`/discussions/${discussionId}/file-image?path=${encodeURIComponent('sample.c')}`);
+  assert.equal(badMedia.statusCode, 415);
+
+  const roots = await normalizeRoots([work]);
+  await assert.rejects(resolveScopedMedia(path.join(work, '.env'), roots), { statusCode: 403 });
 
   // Live progress + block deletion while running
   const started = await api('/turns', { id: turnId, discussion: discussionId, prompt: 'Check progress', materials: [] });

@@ -838,3 +838,104 @@ body.nav-collapsed:has(.passage-actions:not([hidden])) .reading-column { padding
 @media (max-width: 34rem) {
   .view-nav-close { min-width: 2.35rem; padding-inline: .24rem; font-size: .78rem; gap: .15rem; }
 }
+
+/* Inline chat media & PDF figure cards + zoomable lightbox */
+.chat-media-list {
+  display: grid; gap: .55rem; margin-top: .65rem;
+}
+.chat-media-card {
+  margin: 0; border: 1px solid var(--line); border-radius: .58rem;
+  background: var(--canvas); overflow: hidden;
+}
+.chat-media-head {
+  display: flex; align-items: center; justify-content: space-between; gap: .45rem;
+  padding: .34rem .55rem; border-bottom: 1px solid var(--line);
+  background: var(--surface); font: 500 .78rem/1.25 var(--ui);
+}
+.chat-media-title {
+  display: inline-flex; align-items: center; gap: .38rem; min-width: 0; flex: 1 1 auto;
+}
+.chat-media-badge {
+  flex: none; padding: .08rem .32rem; border-radius: .26rem;
+  background: var(--tint); color: var(--accent);
+  font: 650 .68rem/1.2 var(--mono); letter-spacing: .02em;
+}
+.chat-media-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--ink); font-family: var(--mono); font-size: .76rem;
+}
+.chat-media-actions {
+  display: inline-flex; align-items: center; gap: .25rem; flex: none;
+}
+.messages .chat-media-btn,
+.chat-media-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 1.75rem; height: 1.75rem; padding: 0 .48rem;
+  border: 1px solid var(--line); border-radius: .34rem;
+  background: var(--canvas); color: var(--accent);
+  font: 500 .74rem/1 var(--ui); text-decoration: none; cursor: pointer; white-space: nowrap;
+}
+.messages .chat-media-btn:hover,
+.messages .chat-media-btn:focus-visible,
+.chat-media-btn:hover,
+.chat-media-btn:focus-visible {
+  border-color: var(--accent); background: var(--tint); color: var(--accent);
+}
+.chat-media-stage {
+  display: block; width: 100%; padding: .45rem; border: 0;
+  background: #ffffff; cursor: zoom-in; text-align: center;
+}
+.chat-media-loading {
+  display: block; padding: 1.4rem .5rem; color: #5b6861;
+  font: 500 .8rem/1.3 var(--ui);
+}
+.chat-media-img {
+  display: block; max-width: 100%; max-height: 24rem; width: auto; height: auto;
+  margin-inline: auto; border-radius: .25rem; object-fit: contain;
+}
+.chat-media-card:not(.is-loaded) .chat-media-img { min-height: 1px; opacity: 0; }
+.chat-media-card.is-loaded .chat-media-loading { display: none; }
+.chat-media-card.is-collapsed .chat-media-head { border-bottom: 0; }
+.chat-media-card.is-collapsed .chat-media-stage { display: none; }
+
+.media-dialog {
+  width: min(68rem, calc(100vw - 1.2rem));
+  height: min(92dvh, 58rem); max-height: 92dvh;
+  padding: clamp(.75rem, 2.5vw, 1.15rem);
+}
+.media-dialog[open] {
+  display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); gap: .45rem; overflow: hidden;
+}
+.media-toolbar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .35rem .6rem;
+}
+.media-controls {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; margin-left: auto;
+}
+.media-ctrl-group { display: inline-flex; align-items: center; gap: .25rem; }
+.media-ctrl-group .button { min-height: 2rem; padding: .15rem .52rem; font-size: .82rem; }
+.media-stage {
+  min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--line); border-radius: .5rem;
+  background: #ffffff; padding: .6rem; text-align: center;
+}
+.media-stage.is-fit {
+  display: flex; align-items: center; justify-content: center;
+}
+.media-stage-img {
+  display: block; margin-inline: auto; cursor: zoom-out;
+  transition: opacity .14s ease;
+}
+.media-stage.is-fit .media-stage-img {
+  max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; cursor: zoom-in;
+}
+.media-stage-img.is-loading { opacity: .35; }
+
+@media (max-width: 48rem) {
+  .chat-media-img { max-height: 19rem; }
+  .media-dialog { width: calc(100vw - .6rem); height: 92dvh; max-height: 92dvh; padding: .65rem; }
+  .media-dialog .dialog-header { flex-wrap: nowrap; align-items: center; }
+  .media-dialog .dialog-header h2 { font-size: .98rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .media-dialog .dialog-header .button-group { flex: none; flex-wrap: nowrap; gap: .25rem; }
+  .media-dialog .dialog-header .button { min-height: 2.1rem; padding: .2rem .52rem; font-size: .82rem; white-space: nowrap; }
+}

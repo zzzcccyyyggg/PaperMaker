@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   formatFileDisplay,
+  isPreviewableMediaPath,
   parseBlocks,
   parseInline,
   parseLinkTarget,
@@ -208,4 +209,36 @@ test('wordDiff highlights LaTeX macro, English word and CJK character edits clea
 
   const same = wordDiff('unchanged', 'unchanged');
   assert.deepEqual(same, [{ type: 'same', text: 'unchanged' }]);
+});
+
+test('collects media references from file links, markdown images, inline code paths and bare relative paths', () => {
+  assert.equal(isPreviewableMediaPath('paper/figures/rfcomm-intro-example.pdf'), true);
+  assert.equal(isPreviewableMediaPath('/tmp/plot.PNG'), true);
+  assert.equal(isPreviewableMediaPath('paper/sections/intro.tex'), false);
+
+  const doc = fakeDocument();
+  const root = doc.createElement('div');
+  const media = [];
+  const md = [
+    '样图 PDF：[rfcomm-intro-example.pdf](file:///home/u/proj/paper/figures/rfcomm-intro-example.pdf)（原有 `bg-example.pdf` 暂未动）。',
+    '也可以看 ![框架图](paper/figures/arch.png) 或 `paper/figures/plot.svg` 和 paper/figures/extra.webp。',
+  ].join('\n\n');
+
+  renderMarkdown(root, md, {
+    doc,
+    katex: null,
+    workspaceCwd: '/home/u/proj',
+    onMediaRef: (info, label) => media.push({ path: info.path, label }),
+  });
+
+  assert.deepEqual(
+    media.map(m => m.path),
+    [
+      '/home/u/proj/paper/figures/rfcomm-intro-example.pdf',
+      'paper/figures/arch.png',
+      'paper/figures/plot.svg',
+      'paper/figures/extra.webp',
+    ],
+  );
+  assert.ok(!media.some(m => m.path.includes('bg-example.pdf')), 'bare filename without directory must not trigger media preview');
 });

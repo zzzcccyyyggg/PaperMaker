@@ -410,6 +410,10 @@ export function formatFileDisplay(rawLabel, info) {
   return { text, loc, isCode };
 }
 
+export function isPreviewableMediaPath(filePath) {
+  return typeof filePath === 'string' && /\.(?:pdf|png|jpe?g|gif|webp|svg)$/i.test(filePath.trim());
+}
+
 export function shortenFilePath(filePath, workspaceCwd) {
   if (!filePath) return '';
   const clean = filePath.replace(/\/+$/, '');
@@ -515,6 +519,16 @@ function findClosingDelimiter(text, from, delim, boundaryCheck) {
     i++;
   }
   return -1;
+}
+
+const BARE_MEDIA_PATH_RE = /^(?:\.\.?\/|\/(?:home|Users|tmp|var|opt)\/)?(?:[A-Za-z0-9._+-]+\/)+[A-Za-z0-9._+-]+\.(?:pdf|png|jpe?g|gif|webp|svg)(?=$|[\s.,;:!?)\]）】」'"，。；！？、])/i;
+
+function matchBareMediaPath(text, start) {
+  const prev = text[start - 1];
+  if (prev && (isWordChar(prev) || prev === '/' || prev === '\\')) return null;
+  const m = BARE_MEDIA_PATH_RE.exec(text.slice(start));
+  if (!m) return null;
+  return { raw: m[0], end: start + m[0].length };
 }
 
 function matchBareUrl(text, start) {
@@ -629,6 +643,23 @@ export function parseInline(text, depth = 0) {
       }
     }
 
+    if (ch === '!' && text[i + 1] === '[') {
+      const link = parseLinkAt(text, i + 1);
+      if (link) {
+        const parsed = parseLinkTarget(link.rawTarget);
+        if (parsed) {
+          flush();
+          if (parsed.kind === 'file') {
+            nodes.push({ type: 'image', alt: link.label, info: parsed });
+          } else if (parsed.kind === 'web') {
+            nodes.push({ type: 'link', href: parsed.href, children: parseInline(link.label || parsed.href, depth + 1) });
+          }
+          i = link.end;
+          continue;
+        }
+      }
+    }
+
     if (ch === '[') {
       const link = parseLinkAt(text, i);
       if (link) {
@@ -660,6 +691,19 @@ export function parseInline(text, depth = 0) {
             nodes.push({ type: 'file', label: '', info: parsed });
           }
           i = bare.end;
+          continue;
+        }
+      }
+    }
+
+    if (ch === '.' || ch === '/' || /[A-Za-z0-9_]/.test(ch)) {
+      const mediaPath = matchBareMediaPath(text, i);
+      if (mediaPath) {
+        const parsed = parseLinkTarget(mediaPath.raw);
+        if (parsed?.kind === 'file') {
+          flush();
+          nodes.push({ type: 'file', label: mediaPath.raw, info: parsed });
+          i = mediaPath.end;
           continue;
         }
       }
@@ -731,6 +775,23 @@ function renderInlineNodes(host, nodes, options) {
     } else if (node.type === 'br') {
       host.append(doc.createElement('br'));
     } else if (node.type === 'code') {
+      const trimmedCode = node.value.trim();
+      if (trimmedCode.includes('/') && !/\s/.test(trimmedCode) && isPreviewableMediaPath(trimmedCode)) {
+        const parsed = parseLinkTarget(trimmedCode);
+        if (parsed?.kind === 'file') {
+          const display = formatFileDisplay('`' + trimmedCode + '`', parsed);
+          const btn = doc.createElement('button');
+          btn.type = 'button';
+          btn.className = 'md-file-ref is-code';
+          btn.title = shortenFilePath(parsed.path, options.workspaceCwd);
+          btn.dataset.filePath = parsed.path;
+          btn.append(doc.createTextNode(display.text));
+          if (options.onFileClick) btn.onclick = () => options.onFileClick(parsed, display);
+          if (options.onMediaRef) options.onMediaRef(parsed, display.text);
+          host.append(btn);
+          continue;
+        }
+      }
       const el = doc.createElement('code');
       el.textContent = node.value;
       host.append(el);
@@ -745,8 +806,9 @@ function renderInlineNodes(host, nodes, options) {
       a.rel = 'noopener noreferrer';
       renderInlineNodes(a, node.children, options);
       host.append(a);
-    } else if (node.type === 'file') {
-      const display = formatFileDisplay(node.label, node.info);
+    } else if (node.type === 'file' || node.type === 'image') {
+      const rawLabel = node.type === 'image' ? (node.alt || node.info.basename) : node.label;
+      const display = formatFileDisplay(rawLabel, node.info);
       const btn = doc.createElement('button');
       btn.type = 'button';
       btn.className = display.isCode ? 'md-file-ref is-code' : 'md-file-ref';
@@ -764,6 +826,9 @@ function renderInlineNodes(host, nodes, options) {
       }
       if (options.onFileClick) {
         btn.onclick = () => options.onFileClick(node.info, display);
+      }
+      if (options.onMediaRef && isPreviewableMediaPath(node.info.path)) {
+        options.onMediaRef(node.info, display.text);
       }
       host.append(btn);
     } else if (node.type === 'conversation') {
