@@ -319,6 +319,7 @@
       <div class="dialog-header">
         <h2 id="file-preview-title">文件预览</h2>
         <div class="button-group">
+          <button type="button" id="file-preview-md-toggle" class="button button-outline" hidden>源码</button>
           <button type="button" id="file-preview-wrap" class="button button-outline" aria-pressed="true">自动换行</button>
           <button type="button" id="file-preview-copy" class="button button-outline">复制片段</button>
           <button type="button" id="file-preview-close" class="button button-quiet">关闭</button>
@@ -327,7 +328,10 @@
       <p id="file-preview-meta" class="shelf-meta"></p>
       <p id="file-preview-status" class="status" role="status"></p>
       <button type="button" id="file-preview-prev" class="button button-quiet preview-pager" hidden>↑ 加载上 120 行</button>
-      <div id="file-preview-code" class="preview-code is-wrapped" dir="ltr"></div>
+      <div class="preview-body">
+        <article id="file-preview-md" class="preview-md md-body" dir="auto" hidden></article>
+        <div id="file-preview-code" class="preview-code is-wrapped" dir="ltr"></div>
+      </div>
       <button type="button" id="file-preview-next" class="button button-quiet preview-pager" hidden>↓ 加载下 120 行</button>
     </dialog>
     <dialog id="media-preview-dialog" class="project-dialog preview-dialog media-dialog" aria-labelledby="media-preview-title">

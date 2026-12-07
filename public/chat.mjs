@@ -207,6 +207,9 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     const m=/\.([a-z0-9]+)$/i.exec(filePath || '');
     return (m?m[1]:'IMG').toUpperCase();
   }
+  function isMarkdownFile(filePath){
+    return /\.(?:md|markdown)$/i.test(filePath || '');
+  }
   function showFileRef(info){
     const paperFile=locateFile?.(info.path) || null;
     const isPdf=/\.pdf$/i.test(info.path || '');
@@ -217,7 +220,9 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     el('file-ref-path').textContent=shortenFilePath(info.path,chosenCwd())+suffix;
     el('file-ref-open').hidden=!paperFile;
     el('file-ref-media').hidden=!chosen || !isMedia;
-    el('file-ref-preview').hidden=!chosen || (isMedia && !isSvg);
+    const previewBtn=el('file-ref-preview');
+    previewBtn.hidden=!chosen || (isMedia && !isSvg);
+    previewBtn.textContent=isMarkdownFile(info.path)?'预览文档':'查看代码';
     const pdfLink=el('file-ref-pdf');
     pdfLink.hidden=!chosen || !isPdf;
     if(chosen && isPdf)pdfLink.href=mediaPdfUrl(info.path);
@@ -362,42 +367,70 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     }
     if(list.childElementCount)wrap.append(list);
   }
+  let previewMdRendered=localStorage.getItem('paper-mobile:preview-md')!=='0';
+  function onPreviewLinkClick(info){
+    if(!info?.path)return;
+    if(isPreviewableMediaPath(info.path)){void openMediaLightbox(info);return;}
+    activeFileRef={...info,paperFile:locateFile?.(info.path) || null,isPdf:false,isMedia:false};
+    void loadFilePreview();
+  }
+  function renderPreviewView(data,opts={}){
+    const isMd=isMarkdownFile(data.basename || data.relativePath);
+    const showMd=isMd && previewMdRendered;
+    const mdBtn=el('file-preview-md-toggle'), wrapBtn=el('file-preview-wrap');
+    const mdEl=el('file-preview-md'), codeEl=el('file-preview-code');
+    if(mdBtn){mdBtn.hidden=!isMd;mdBtn.textContent=showMd?'源码':'Markdown';}
+    if(wrapBtn)wrapBtn.hidden=showMd;
+    mdEl.hidden=!showMd;
+    codeEl.hidden=showMd;
+    if(showMd){
+      mdEl.replaceChildren();
+      renderMarkdown(mdEl,data.lines.map(r=>r.text).join('\n'),{workspaceCwd:chosenCwd(),onFileClick:onPreviewLinkClick,onCopy:copyFeedback});
+      mdEl.scrollTop=0;
+      return;
+    }
+    const frag=document.createDocumentFragment();
+    let firstHl=null;
+    for(const row of data.lines){
+      const div=document.createElement('div');
+      const highlighted=data.highlightStart && row.number>=data.highlightStart && row.number<=(data.highlightEnd || data.highlightStart);
+      div.className=highlighted?'preview-line is-hl':'preview-line';
+      const ln=document.createElement('span');ln.className='preview-ln';ln.textContent=String(row.number);
+      const txt=document.createElement('span');txt.className='preview-txt';txt.textContent=row.text;
+      div.append(ln,txt);frag.append(div);
+      if(highlighted && !firstHl)firstHl=div;
+    }
+    codeEl.replaceChildren(frag);
+    if(firstHl && opts.start===undefined)firstHl.scrollIntoView({block:'center'});
+    else codeEl.scrollTop=0;
+  }
   async function loadFilePreview(opts={}){
     if(!chosen || !activeFileRef)return;
-    const seq=++previewEpoch, ref=activeFileRef;
+    const seq=++previewEpoch, ref=activeFileRef, isMd=isMarkdownFile(ref.path || ref.basename);
+    const step=isMd?800:120;
     if(!previewDialog.open)previewDialog.showModal();
     el('file-preview-title').textContent=ref.basename || '文件预览';
     el('file-preview-meta').textContent=shortenFilePath(ref.path,chosenCwd());
     el('file-preview-status').textContent='正在读取文件…';
     el('file-preview-prev').hidden=el('file-preview-next').hidden=true;
+    el('file-preview-md').replaceChildren();
     el('file-preview-code').replaceChildren();
     try{
-      const qs=new URLSearchParams({path:ref.path});
+      const qs=new URLSearchParams({path:ref.path,maxLines:String(step)});
       if(opts.start!==undefined)qs.set('start',String(opts.start));
       else if(ref.line){qs.set('line',String(ref.line));if(ref.endLine)qs.set('endLine',String(ref.endLine));}
       const data=await api(url()+'/file-preview?'+qs);
       if(seq!==previewEpoch || !previewDialog.open)return;
-      previewState=data;
+      previewState={...data,step};
       el('file-preview-status').textContent='';
-      const range=data.lines.length?'L'+data.startLine+'–'+data.endLine:'空文件';
+      const whole=!data.hasBefore && !data.hasAfter;
+      const range=!data.lines.length?'空文件':(whole?'共 '+data.endLine+' 行':'L'+data.startLine+'–'+data.endLine);
       const hl=data.highlightStart?' · 高亮 L'+data.highlightStart+(data.highlightEnd && data.highlightEnd!==data.highlightStart?'–'+data.highlightEnd:''):'';
       el('file-preview-meta').textContent=data.relativePath+' · '+range+hl;
-      el('file-preview-prev').hidden=!data.hasBefore;
-      el('file-preview-next').hidden=!data.hasAfter;
-      const frag=document.createDocumentFragment();
-      let firstHl=null;
-      for(const row of data.lines){
-        const div=document.createElement('div');
-        const highlighted=data.highlightStart && row.number>=data.highlightStart && row.number<=(data.highlightEnd || data.highlightStart);
-        div.className=highlighted?'preview-line is-hl':'preview-line';
-        const ln=document.createElement('span');ln.className='preview-ln';ln.textContent=String(row.number);
-        const txt=document.createElement('span');txt.className='preview-txt';txt.textContent=row.text;
-        div.append(ln,txt);frag.append(div);
-        if(highlighted && !firstHl)firstHl=div;
-      }
-      el('file-preview-code').replaceChildren(frag);
-      if(firstHl && opts.start===undefined)firstHl.scrollIntoView({block:'center'});
-      else el('file-preview-code').scrollTop=0;
+      const prevBtn=el('file-preview-prev'), nextBtn=el('file-preview-next');
+      prevBtn.textContent='↑ 加载上 '+step+' 行';nextBtn.textContent='↓ 加载下 '+step+' 行';
+      prevBtn.hidden=!data.hasBefore;nextBtn.hidden=!data.hasAfter;
+      renderPreviewView(data,opts);
     }catch(e){
       if(seq===previewEpoch)el('file-preview-status').textContent=e.message;
     }
@@ -718,6 +751,11 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     if(btn)btn.setAttribute('aria-pressed',String(previewWrap));
   }
   syncPreviewWrap();
+  el('file-preview-md-toggle').onclick=()=>{
+    previewMdRendered=!previewMdRendered;
+    localStorage.setItem('paper-mobile:preview-md',previewMdRendered?'1':'0');
+    if(previewState)renderPreviewView(previewState);
+  };
   el('file-preview-wrap').onclick=()=>{
     previewWrap=!previewWrap;
     localStorage.setItem('paper-mobile:preview-wrap',previewWrap?'1':'0');
@@ -754,7 +792,7 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     if(!mediaState || mediaState.page>=mediaState.pages)return;
     mediaState.page++;syncMediaPageControls();loadMediaLightboxImage();
   };
-  el('file-preview-prev').onclick=action(()=>previewState && loadFilePreview({start:Math.max(1,previewState.startLine-120)}));
+  el('file-preview-prev').onclick=action(()=>previewState && loadFilePreview({start:Math.max(1,previewState.startLine-(previewState.step || 120))}));
   el('file-preview-next').onclick=action(()=>previewState && loadFilePreview({start:previewState.endLine+1}));
   el('file-preview-copy').onclick=action(()=>{
     if(!previewState?.lines?.length)throw new Error('没有可复制的内容。');
