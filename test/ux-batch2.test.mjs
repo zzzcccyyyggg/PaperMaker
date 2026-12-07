@@ -169,6 +169,23 @@ test('discussions support scoped file preview, history pagination, live progress
   const badMedia = await api(`/discussions/${discussionId}/file-image?path=${encodeURIComponent('sample.c')}`);
   assert.equal(badMedia.statusCode, 415);
 
+  // Scoped directory preview: lists dirs first, hides .env / .git / outside symlinks, bounds parentPath
+  const dirResp = await api(`/discussions/${discussionId}/file-preview?path=${encodeURIComponent(work + '/')}`);
+  assert.equal(dirResp.statusCode, 200);
+  const dirData = dirResp.json();
+  assert.equal(dirData.kind, 'directory');
+  assert.equal(dirData.parentPath, null);
+  assert.equal(dirData.entries[0].name, 'figures');
+  assert.equal(dirData.entries[0].kind, 'directory');
+  assert.ok(dirData.entries.some(e => e.name === 'sample.c' && e.kind === 'file'));
+  assert.ok(!dirData.entries.some(e => e.name === '.env' || e.name === '.git'), 'sensitive entries must be omitted');
+
+  const subDirResp = await api(`/discussions/${discussionId}/file-preview?path=${encodeURIComponent('figures/')}`);
+  assert.equal(subDirResp.statusCode, 200);
+  assert.equal(subDirResp.json().kind, 'directory');
+  assert.equal(subDirResp.json().parentPath, await fs.realpath(work));
+  assert.ok(subDirResp.json().entries.some(e => e.name === 'fig1.pdf'));
+
   const roots = await normalizeRoots([work]);
   await assert.rejects(resolveScopedMedia(path.join(work, '.env'), roots), { statusCode: 403 });
 

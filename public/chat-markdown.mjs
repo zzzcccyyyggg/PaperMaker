@@ -399,7 +399,7 @@ export function formatFileDisplay(rawLabel, info) {
     }
   }
   if (!text || /^(?:file:\/\/|\/(?:home|Users|tmp|var|etc|opt|usr)\/)/.test(text)) {
-    text = info.basename;
+    text = info.path.endsWith('/') ? info.basename + '/' : info.basename;
   }
   const hasLine = info.line !== null && (
     text === String(info.line) ||
@@ -522,13 +522,18 @@ function findClosingDelimiter(text, from, delim, boundaryCheck) {
 }
 
 const BARE_MEDIA_PATH_RE = /^(?:\.\.?\/|\/(?:home|Users|tmp|var|opt)\/)?(?:[A-Za-z0-9._+-]+\/)+[A-Za-z0-9._+-]+\.(?:pdf|png|jpe?g|gif|webp|svg)(?=$|[\s.,;:!?)\]）】」'"，。；！？、])/i;
+const BARE_ABS_DIR_RE = /^\/(?:home|Users|tmp|var|opt)\/(?:[A-Za-z0-9._+-]+\/)+(?=$|[\s.,;:!?)\]）】」'"，。；！？、])/;
 
 function matchBareMediaPath(text, start) {
   const prev = text[start - 1];
   if (prev && (isWordChar(prev) || prev === '/' || prev === '\\')) return null;
   const m = BARE_MEDIA_PATH_RE.exec(text.slice(start));
-  if (!m) return null;
-  return { raw: m[0], end: start + m[0].length };
+  if (m) return { raw: m[0], end: start + m[0].length };
+  if (text[start] === '/') {
+    const dm = BARE_ABS_DIR_RE.exec(text.slice(start));
+    if (dm) return { raw: dm[0], end: start + dm[0].length };
+  }
+  return null;
 }
 
 function matchBareUrl(text, start) {
@@ -776,7 +781,9 @@ function renderInlineNodes(host, nodes, options) {
       host.append(doc.createElement('br'));
     } else if (node.type === 'code') {
       const trimmedCode = node.value.trim();
-      if (trimmedCode.includes('/') && !/\s/.test(trimmedCode) && isPreviewableMediaPath(trimmedCode)) {
+      const isCodeMedia = trimmedCode.includes('/') && !/\s/.test(trimmedCode) && isPreviewableMediaPath(trimmedCode);
+      const isCodeAbsDir = !/\s/.test(trimmedCode) && /^\/(?:home|Users|tmp|var|opt)\/(?:[A-Za-z0-9._+-]+\/)+$/.test(trimmedCode);
+      if (isCodeMedia || isCodeAbsDir) {
         const parsed = parseLinkTarget(trimmedCode);
         if (parsed?.kind === 'file') {
           const display = formatFileDisplay('`' + trimmedCode + '`', parsed);
@@ -787,7 +794,7 @@ function renderInlineNodes(host, nodes, options) {
           btn.dataset.filePath = parsed.path;
           btn.append(doc.createTextNode(display.text));
           if (options.onFileClick) btn.onclick = () => options.onFileClick(parsed, display);
-          if (options.onMediaRef) options.onMediaRef(parsed, display.text);
+          if (isCodeMedia && options.onMediaRef) options.onMediaRef(parsed, display.text);
           host.append(btn);
           continue;
         }

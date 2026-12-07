@@ -241,4 +241,20 @@ test('collects media references from file links, markdown images, inline code pa
     ],
   );
   assert.ok(!media.some(m => m.path.includes('bg-example.pdf')), 'bare filename without directory must not trigger media preview');
+
+  const dirRoot = doc.createElement('div');
+  const dirClicked = [];
+  renderMarkdown(dirRoot, '新目录在 /home/zzzccc/BASS/COLSO-Artifact/paper-rewrite/ 和 `/home/zzzccc/BASS/COLSO-Artifact/paper/`。', {
+    doc,
+    katex: null,
+    workspaceCwd: '/home/zzzccc/BASS/COLSO-Artifact',
+    onFileClick: (info, display) => dirClicked.push({ path: info.path, text: display.text }),
+  });
+  const dirBtns = dirRoot.findAll(n => n.tagName === 'BUTTON' && n.className?.includes('md-file-ref'));
+  assert.equal(dirBtns.length, 2);
+  dirBtns.forEach(b => b.onclick());
+  assert.deepEqual(dirClicked, [
+    { path: '/home/zzzccc/BASS/COLSO-Artifact/paper-rewrite/', text: 'paper-rewrite/' },
+    { path: '/home/zzzccc/BASS/COLSO-Artifact/paper/', text: 'paper/' },
+  ]);
 });
