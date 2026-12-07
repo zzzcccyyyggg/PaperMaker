@@ -965,3 +965,19 @@ body.nav-collapsed:has(.passage-actions:not([hidden])) .reading-column { padding
   .media-dialog .dialog-header .button-group { flex: none; flex-wrap: nowrap; gap: .25rem; }
   .media-dialog .dialog-header .button { min-height: 2.1rem; padding: .2rem .52rem; font-size: .82rem; white-space: nowrap; }
 }
+
+/* Live tmux sync badge & writable mode toggle in chat composer */
+.chat-mode-btn {
+  min-height: 2.1rem; padding: .2rem .56rem; font-size: .8rem; white-space: nowrap;
+}
+.chat-mode-btn[aria-pressed="true"] {
+  background: var(--tint); border-color: var(--accent); color: var(--accent); font-weight: 600;
+}
+.chat-tmux-badge:not([hidden]) {
+  display: inline-flex; align-items: center; gap: .25rem;
+  min-height: 1.9rem; padding: .15rem .55rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-radius: 999px; background: var(--tint); color: var(--accent);
+  font: 600 .76rem/1.2 var(--ui); white-space: nowrap; max-width: 11rem;
+  overflow: hidden; text-overflow: ellipsis;
+}

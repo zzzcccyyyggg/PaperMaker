@@ -282,6 +282,8 @@
         <label class="visually-hidden" for="question">给当前对话发消息</label><textarea id="question" rows="2" placeholder="想问出处、含义，或接着上次聊…" aria-label="给当前对话发消息"></textarea>
         <p id="chat-status" class="status" role="status"></p>
         <div class="composer-actions"><button type="button" id="terminal-handoff" class="button button-quiet">主机终端</button><button id="chat-refresh" class="button button-quiet" type="button">刷新记录</button>
+          <span id="chat-tmux-badge" class="chat-tmux-badge" hidden>● tmux 同步</span>
+          <button type="button" id="chat-writable" class="button button-outline chat-mode-btn" aria-pressed="false" title="开启后允许 AI 直接编辑文件、运行画图或编译脚本" hidden>只读讨论</button>
           <button type="button" id="compose-toggle" class="button button-quiet" aria-expanded="true">收起输入</button>
           <button type="button" class="button button-outline" id="ask-stop" hidden>停止回答</button><button type="button" class="button button-primary" id="ask-send">发送</button></div>
         <div id="handoff-panel" hidden><code id="resume-command"></code><div class="button-group"><a id="ssh-terminal" class="button button-outline" hidden>打开手机 SSH 客户端</a><button id="copy-resume" class="button button-outline" type="button">复制恢复命令</button><button id="copy-question" class="button button-outline" type="button">复制问题和摘录</button></div></div>

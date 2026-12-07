@@ -24,23 +24,47 @@ function button(label,fn){
   const node=document.createElement('button');node.type='button';node.className='button button-outline';node.textContent=label;node.onclick=fn;return node;
 }
 const shellQuote=s=>"'"+s.replaceAll("'","'\"'\"'")+"'";
-export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutChange,report,notice}){
+export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutChange,onFilesChanged,report,notice}){
   const dialog=el('discussion-dialog'), dialogHome=dialog.parentNode, dock=el('chat-dock'), resizer=el('chat-resizer'), splitBtn=el('split-chat-toggle'), navChatBtn=el('open-discussion');
   const picker=el('discussion-picker'), previewDialog=el('file-preview-dialog'), mediaDialog=el('media-preview-dialog'), question=el('question'), compose=el('discussion-compose'), chatScroll=el('chat-scroll');
   const desktopQuery=window.matchMedia('(min-width: 66rem)');
   let sshUrl=null,terminalTarget=null,activeWorkspace=null,activeFileRef=null,previewState=null,previewEpoch=0,mediaState=null,mediaEpoch=0,mediaVersion=0,autoScrollUntil=0,docked=false;
-  let projectId='',chosen=null,choices=[],materials=[],epoch=0,running=null,live=false,posting=false;
+  let projectId='',chosen=null,choices=[],materials=[],epoch=0,running=null,live=false,liveTmux=null,posting=false;
   let composeCollapsed=false,userToggledCompose=false,historyLimit=32,pendingStartedAt=0,pendingTimer=null,lastPendingPreview='';
+  let writableMode=localStorage.getItem('paper-mobile:chat-writable')==='1';
+  let liveSyncTimer=null, lastHistoryKey='', lastTurnWasMutating=false;
   const isOpen=()=>docked || dialog.open;
+  const isBlockedLive=()=>Boolean(live && !liveTmux);
   const base=(id=projectId)=>'/api/mobile/projects/'+encodeURIComponent(id);
   const chosenCwd=()=>{try{return chosen?.route?JSON.parse(chosen.route).cwd || '':'';}catch{return '';}};
+  function stopLiveSync(){clearInterval(liveSyncTimer);liveSyncTimer=null;}
+  function historySignature(r){
+    const last=r.messages?.at(-1);
+    return JSON.stringify([r.live,r.liveTmux?.target||null,r.running||null,r.messages?.length||0,last?.role||'',last?.text?.length||0,last?.text?.slice(-80)||'']);
+  }
+  function scheduleLiveSync(){
+    stopLiveSync();
+    if(!isOpen() || !chosen || !liveTmux || running || posting)return;
+    const snapEpoch=epoch, snapId=chosen.id;
+    liveSyncTimer=setInterval(()=>{
+      if(snapEpoch!==epoch || chosen?.id!==snapId || !isOpen() || running || posting || document.visibilityState==='hidden')return;
+      void api(url(chosen)+'/messages?limit='+historyLimit).then(r=>{
+        if(snapEpoch!==epoch || chosen?.id!==snapId || running || posting)return;
+        const sig=historySignature(r);
+        if(sig===lastHistoryKey)return;
+        mediaVersion++;
+        applyHistoryResponse(r,snapEpoch,true,'preserve');
+        onFilesChanged?.();
+      }).catch(()=>{});
+    },4000);
+  }
   function syncDockUI(){
     el('chat-close').textContent=docked?'收起对话':'返回阅读';
     if(splitBtn)splitBtn.setAttribute('aria-pressed',String(docked));
     if(navChatBtn)navChatBtn.setAttribute('aria-pressed',String(docked));
   }
   function onPanelClosed(){
-    epoch++;posting=false;running=null;clearPendingCard();hideFileRef();persist();
+    epoch++;posting=false;running=null;liveTmux=null;stopLiveSync();clearPendingCard();hideFileRef();persist();
   }
   function mountDocked(){
     if(docked)return;
@@ -162,9 +186,9 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     if(manual)userToggledCompose=true;
     compose.classList.toggle('is-collapsed',collapsed);
     const btn=el('compose-toggle');
-    btn.textContent=collapsed?(live?'草拟/摘录':'展开输入'):'收起输入';
+    btn.textContent=collapsed?(isBlockedLive()?'草拟/摘录':'展开输入'):'收起输入';
     btn.setAttribute('aria-expanded',String(!collapsed));
-    el('ask-send').hidden=collapsed && live;
+    el('ask-send').hidden=collapsed && isBlockedLive();
     updateBottomButton();
   }
   function isNearBottom(){return chatScroll.scrollHeight-chatScroll.scrollTop-chatScroll.clientHeight<96;}
@@ -481,15 +505,29 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
   }
   function selectedItem(){const c=current();return {label:c.selected?'选中文字':'正文段落',file:c.file,line:c.entry.line,text:c.selected || c.entry.raw};}
   function controls(){
-    el('ask-send').disabled=posting || !!running || live;
+    const blocked=isBlockedLive();
+    el('ask-send').disabled=posting || !!running || blocked;
     el('ask-stop').hidden=!running;el('pick-discussion').disabled=posting;
     el('discussion-title').textContent=chosen?.title || '选择讨论对象';
     el('pick-discussion').textContent=chosen?'切换对话':'连接主机对话';
-    el('ask-send').textContent=chosen?'发送':'选择对话';
+    el('ask-send').textContent=!chosen?'选择对话':liveTmux?'发到终端':'发送';
     el('discussion-origin').textContent=chosen?(chosen.pinned?'已固定 · ':'')+names[chosen.agent]+(chosen.thread?' · '+chosen.thread.slice(0,8):''):'接回主机会话，或新建对话';
+    const wBtn=el('chat-writable'), tBadge=el('chat-tmux-badge');
+    if(wBtn){
+      wBtn.hidden=!chosen || chosen.agent==='bridge' || live;
+      wBtn.setAttribute('aria-pressed',String(writableMode));
+      wBtn.textContent=writableMode?'可改文件':'只读讨论';
+    }
+    if(tBadge){
+      tBadge.hidden=!liveTmux;
+      if(liveTmux){
+        tBadge.textContent='● tmux · '+liveTmux.session;
+        tBadge.title='已联动运行中的终端 '+liveTmux.target+'（'+liveTmux.socketName+'），可直接发消息并自动同步回复';
+      }
+    }
     el('handoff-panel').hidden=true;
     hideFileRef();
-    if(!userToggledCompose)setComposeCollapsed(Boolean(live && !question.value.trim() && !materials.length));
+    if(!userToggledCompose)setComposeCollapsed(Boolean(blocked && !question.value.trim() && !materials.length));
     else setComposeCollapsed(composeCollapsed);
   }
   function message(m,opts={}){
@@ -543,12 +581,10 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     }
     el('messages').append(wrap);
   }
-  async function history(n,follow=true,scrollMode='bottom'){
-    if(!chosen || n!==epoch)return;
+  function applyHistoryResponse(r,n,follow,scrollMode){
     const wasAtBottom=isNearBottom(), prevTop=chatScroll.scrollTop, prevHeight=chatScroll.scrollHeight;
-    const d=chosen, r=await api(url(d)+'/messages?limit='+historyLimit);
-    if(n!==epoch || chosen?.id!==d.id)return;
-    chosen=r.discussion;live=r.live;terminalTarget=r.terminal;activeWorkspace=r.activeWorkspace;running=r.running;
+    chosen=r.discussion;live=r.live;liveTmux=r.liveTmux || null;terminalTarget=r.terminal;activeWorkspace=r.activeWorkspace;running=r.running;
+    lastHistoryKey=historySignature(r);
     clearPendingCard();controls();el('messages').replaceChildren();
     if(r.hasMore && historyLimit<256){
       const more=document.createElement('button');more.type='button';more.className='history-more';
@@ -562,14 +598,29 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     else if(scrollMode==='preserve' && !wasAtBottom)chatScroll.scrollTop=Math.min(prevTop,chatScroll.scrollHeight);
     else {autoScrollUntil=Date.now()+2600;chatScroll.scrollTop=chatScroll.scrollHeight;}
     updateBottomButton();
-    status(r.running?'正在回答，可返回阅读。':r.warning || (live?'原会话正在主机终端打开，可在「主机终端」复制问题和摘录。':activeWorkspace===false?'已接回历史工作区。这里可用原对话和摘录继续讨论。':''));
-    if(r.running && follow)void watch(d.id,r.running,n).catch(e=>{if(n===epoch)status(e.message);});
+    status(r.running?'正在回答，可返回阅读。':r.warning || (liveTmux?'已联动运行中的终端（tmux: '+liveTmux.target+'），可直接发送并自动同步回复。':live?'原会话正在普通终端运行。把它开在 tmux / WorkDeck 里即可直接同步发送，或退出原终端后点「刷新记录」。':activeWorkspace===false?'已接回历史工作区。这里可用原对话和摘录继续讨论。':''));
+    scheduleLiveSync();
+    if(r.running && follow)void watch(chosen.id,r.running,n).catch(e=>{if(n===epoch)status(e.message);});
+  }
+  async function history(n,follow=true,scrollMode='bottom'){
+    if(!chosen || n!==epoch)return;
+    const d=chosen, r=await api(url(d)+'/messages?limit='+historyLimit);
+    if(n!==epoch || chosen?.id!==d.id)return;
+    applyHistoryResponse(r,n,follow,scrollMode);
   }
   async function watch(d,id,n){
+    stopLiveSync();
     while(n===epoch && chosen?.id===d && isOpen()){
       const j=await api(base()+'/turns/'+encodeURIComponent(id));
       if(n!==epoch)return;
-      if(j.status!=='running'){running=null;mediaVersion++;clearPendingCard();await history(n,false,'preserve');if(j.error)status(j.error);return;}
+      if(j.status!=='running'){
+        const shouldReloadPaper=j.status==='done' && (lastTurnWasMutating || Boolean(liveTmux));
+        running=null;lastTurnWasMutating=false;mediaVersion++;clearPendingCard();
+        await history(n,false,'preserve');
+        if(shouldReloadPaper)onFilesChanged?.();
+        if(j.error)status(j.error);
+        return;
+      }
       if(j.progress)updatePending(j.progress);
       await wait(950);
     }
@@ -603,7 +654,7 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     }
     const n=++epoch;el('materials').open=false;
     userToggledCompose=attach;if(attach)composeCollapsed=false;
-    running=null;live=false;terminalTarget=null;activeWorkspace=null;posting=true;controls();el('messages').replaceChildren();updateBottomButton();status('读取对话…');
+    running=null;live=false;liveTmux=null;terminalTarget=null;activeWorkspace=null;stopLiveSync();posting=true;controls();el('messages').replaceChildren();updateBottomButton();status('读取对话…');
     try{
       if(!await menu(n))return;
       status('');
@@ -622,7 +673,7 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
   }
   async function use(row){
     if(!isOpen() || (row.project && row.project!==projectId))return;
-    const n=++epoch;chosen=row;historyLimit=32;userToggledCompose=false;running=null;live=false;terminalTarget=null;activeWorkspace=null;clearPendingCard();posting=true;controls();
+    const n=++epoch;chosen=row;historyLimit=32;userToggledCompose=false;running=null;live=false;liveTmux=null;terminalTarget=null;activeWorkspace=null;stopLiveSync();clearPendingCard();posting=true;controls();
     if(picker.open)picker.close();el('messages').replaceChildren();updateBottomButton();status('读取原会话…');
     try{await api(url(row)+'/settings',{select:true});if(n===epoch)await history(n);}
     finally{if(n===epoch){posting=false;controls();}}
@@ -665,15 +716,18 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     pickerStatus('连接中…');const d=await api(base()+'/discussions',b);await use(d);
   }
   async function send(){
-    if(posting || running || live)return;
+    if(posting || running || isBlockedLive())return;
     if(!chosen){await pick();return;}
     const prompt=question.value.trim();if(!prompt){question.focus();return;}
     if(materials.some(m=>!m.text.trim()))throw new Error('请移除空摘录。');
     const n=epoch,p=projectId,id=crypto.randomUUID(),picked=materials.map(m=>({...m}));
-    posting=true;controls();status('发送中…');
+    const useWritable=Boolean(!liveTmux && chosen.agent!=='bridge' && writableMode);
+    lastTurnWasMutating=Boolean(liveTmux || useWritable);
+    stopLiveSync();
+    posting=true;controls();status(liveTmux?'正在发送到 tmux 终端…':'发送中…');
     try{
       const d=chosen;
-      const body={id,discussion:d.id,prompt,materials:picked};
+      const body={id,discussion:d.id,prompt,materials:picked,writable:useWritable};
       let createdTurn;
       try{createdTurn=await api(base(p)+'/turns',body);}catch(e){if(!(e instanceof TypeError))throw e;createdTurn=await api(base(p)+'/turns',body);}
       if(projectId===p){
@@ -681,7 +735,7 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
         materials=materials.filter(m=>!picked.some(x=>m.text===x.text && m.file===x.file && m.line===x.line));persist();renderMaterials();
       }
       if(n!==epoch)return;
-      chosen=d;running=id;message({role:'user',text:prompt,materials:picked});updatePending(createdTurn?.progress || {startedAt:Date.now(),stage:'正在思考…',preview:''});chatScroll.scrollTop=chatScroll.scrollHeight;updateBottomButton();status('正在回答，可返回阅读。');
+      chosen=d;running=id;message({role:'user',text:prompt,materials:picked});updatePending(createdTurn?.progress || {startedAt:Date.now(),stage:liveTmux?'已发送到终端，等待回复…':'正在思考…',preview:''});chatScroll.scrollTop=chatScroll.scrollHeight;updateBottomButton();status(liveTmux?'已发送到终端（'+liveTmux.target+'），回复会自动同步回这里。':'正在回答，可返回阅读。');
       void watch(d.id,id,n).catch(e=>{if(n===epoch)status(e.message);});
     }finally{if(n===epoch){posting=false;controls();}}
   }
@@ -690,20 +744,35 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     if(box.hidden)return;
     const route=chosen?.route?JSON.parse(chosen.route):null;
     const cwd=route?.cwd,thread=chosen?.thread;
-    let command='';
-    if(thread && /^[\da-f-]{36}$/i.test(thread)){
+    let command='', copyLabel='复制恢复命令';
+    if(liveTmux){
+      const sock=liveTmux.socketName && liveTmux.socketName!=='default'?'tmux -L '+shellQuote(liveTmux.socketName)+' ':'tmux ';
+      command=sock+'attach -t '+shellQuote(liveTmux.session);
+      copyLabel='复制 tmux 连接命令';
+    }else if(thread && /^[\da-f-]{36}$/i.test(thread)){
       if(chosen.agent==='bridge'){if(cwd)command='claude-workspace connect '+shellQuote(cwd)+' -- --resume '+thread;}
-      else command=(cwd?'cd -- '+shellQuote(cwd)+' && ':'')+({codex:'codex resume ',claude:'claude --resume ',agy:'agy --conversation '}[chosen.agent])+thread;
+      else if(live){
+        const inner={
+          agy:'agy --dangerously-skip-permissions --conversation '+thread,
+          claude:'claude --dangerously-skip-permissions --resume '+thread,
+          codex:'codex --sandbox danger-full-access --ask-for-approval never resume '+thread,
+        }[chosen.agent];
+        command='tmux new -s paper'+(cwd?' -c '+shellQuote(cwd):'')+' '+shellQuote(inner);
+        copyLabel='复制 tmux 启动命令';
+      }else{
+        command=(cwd?'cd -- '+shellQuote(cwd)+' && ':'')+({codex:'codex resume ',claude:'claude --resume ',agy:'agy --conversation '}[chosen.agent])+thread;
+      }
     }
     if(live && chosen?.agent==='bridge' && /^\$\d+:@\d+\.%\d+$/.test(terminalTarget || '')){
       const attach='tmux attach-session -t '+shellQuote(terminalTarget);
       command='ssh -F "$HOME/.config/claude-workspace-bridge/agent/ssh_config" -t claude-vps '+shellQuote(attach);
+      copyLabel='复制原终端连接命令';
     }
-    if(live && !terminalTarget)command='';
-    el('copy-resume').textContent=live && terminalTarget?'复制原终端连接命令':'复制恢复命令';
+    if(live && chosen?.agent==='bridge' && !terminalTarget)command='';
+    el('copy-resume').textContent=copyLabel;
     el('ssh-terminal').hidden=!sshUrl;if(sshUrl)el('ssh-terminal').href=sshUrl;
     el('resume-command').textContent=command;el('copy-resume').disabled=!command;
-    status(live?'会话正在运行，将问题粘贴到原终端即可。':chosen?.agent==='bridge' && activeWorkspace!==true?
+    status(liveTmux?'已联动运行中的 tmux（'+liveTmux.target+'），网页和终端双向同步。':live?'先退出普通终端中的原会话，再用下面命令在 tmux 里恢复，即可在网页直接同步发消息。':chosen?.agent==='bridge' && activeWorkspace!==true?
       (cwd?'网页可继续讨论。主机上运行这条命令会把 Bridge 的项目工具切到原目录。':'网页可继续讨论。要在终端启用项目工具，请在主机上指定原工作目录。'):'可在主机终端恢复会话，或把选句粘到已经打开的终端。');
   }
   async function copy(text){if(!text)throw new Error('请先写下问题或选取原文。');await navigator.clipboard.writeText(text);status('已复制。');}
@@ -736,6 +805,12 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
   el('add-neighbors').onclick=action(()=>add(neighbors()));el('add-evidence').onclick=action(()=>{const c=current();if(!c.evidence)throw new Error('这段没有可附带的引用材料。');add([{label:'引用材料',file:c.file,line:c.entry.line,text:c.evidence}]);});
   el('ask-send').onclick=action(send);el('ask-stop').onclick=action(()=>running && api(base()+'/turns/'+running+'/stop',{}));
   el('chat-refresh').onclick=action(()=>{if(!chosen)return;mediaVersion++;return history(++epoch,true,'preserve');});
+  el('chat-writable').onclick=()=>{
+    writableMode=!writableMode;
+    localStorage.setItem('paper-mobile:chat-writable',writableMode?'1':'0');
+    controls();
+    status(writableMode?'已开启「可改文件」：AI 可直接修改论文、运行画图或编译脚本。':'已切回「只读讨论」：仅问答，不修改文件。');
+  };
   el('compose-toggle').onclick=()=>{const next=!composeCollapsed;setComposeCollapsed(next,true);if(!next)question.focus();};
   chatScroll.addEventListener('scroll',updateBottomButton,{passive:true});
   el('chat-bottom').onclick=()=>{chatScroll.scrollTo({top:chatScroll.scrollHeight,behavior:'smooth'});};
@@ -813,5 +888,5 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     await openFile(paperFile,line);
   });
   return {open,toggle,autoOpenDesktop,async openWithDraft(text){loadProject();question.value=text;persist();userToggledCompose=true;composeCollapsed=false;await open(false);setComposeCollapsed(false,true);question.focus();},addSelection(){add([selectedItem()]);notice('已加入本次对话的摘录。');},loadProject,
-    reset(){if(previewDialog.open)previewDialog.close();if(mediaDialog.open)mediaDialog.close();if(picker.open)picker.close();if(docked)unmountDocked(true);else if(dialog.open)dialog.close();clearPendingCard();hideFileRef();persist();epoch++;historyLimit=32;projectId='';chosen=null;materials=[];renderMaterials();}};
+    reset(){stopLiveSync();if(previewDialog.open)previewDialog.close();if(mediaDialog.open)mediaDialog.close();if(picker.open)picker.close();if(docked)unmountDocked(true);else if(dialog.open)dialog.close();clearPendingCard();hideFileRef();persist();epoch++;historyLimit=32;projectId='';chosen=null;live=false;liveTmux=null;materials=[];renderMaterials();}};
 }

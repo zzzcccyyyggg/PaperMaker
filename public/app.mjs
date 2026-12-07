@@ -63,6 +63,9 @@ const chat=chatPanel({api,current,report,notice,neighbors:()=>{
 },locateFile:openPaperLocation,openFile:jumpToPaperFile,onLayoutChange:()=>{
   syncDesktopOutlineDefault();
   window.dispatchEvent(new Event('resize'));
+},onFilesChanged:()=>{
+  if(view==='read' && !editing)void reload().catch(report);
+  void git.refreshBadge();
 }}), pdf=pdfPanel({api,current,report,notice,
   async onLocate(file,line){
     const rel=openPaperLocation(file,line);
