@@ -267,7 +267,10 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
   }
   function renderMaterials(){
     shortcuts();
-    el('context-count').textContent=materials.length?' · '+materials.length:'';
+    const countText=materials.length?' · '+materials.length:'';
+    el('context-count').textContent=countText;
+    const navBadge=el('nav-toggle-badge');
+    if(navBadge)navBadge.textContent=countText;
     updateMaterialSummary();
     el('material-list').replaceChildren();
     for(const [i,m] of materials.entries()){

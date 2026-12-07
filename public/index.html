@@ -22,7 +22,7 @@
     <script defer src="/mobile/vendor/katex/katex.min.js"></script>
     <script type="module" src="/mobile/app.mjs"></script>
   </head>
-  <body>
+  <body class="nav-collapsed">
     <a class="skip-link" href="#manuscript">跳到论文</a>
     <header class="app-header">
       <div class="header-inner">
@@ -189,13 +189,19 @@
     <nav class="view-navigation" aria-label="论文工具">
       <aside id="quick-translation" aria-label="划词翻译" hidden><div><strong id="quick-direction">划词译文</strong><span id="quick-result" role="status"></span></div><button id="quick-open" type="button">展开</button><button id="quick-close" type="button" aria-label="收起划词译文">×</button></aside>
       <div id="passage-actions" class="passage-actions" role="group" aria-label="选段操作" hidden><span id="selection-label">本段</span>
-        <button type="button" id="inline-edit">编辑</button><button type="button" id="annotate">批注</button><button type="button" id="translate-selection">翻译</button><button type="button" id="discuss-selection">讨论</button><button type="button" id="attach-selection">＋摘录</button>
+        <button type="button" id="inline-edit">编辑</button><button type="button" id="annotate">批注</button><button type="button" id="translate-selection">翻译</button><button type="button" id="discuss-selection">讨论</button><button type="button" id="attach-selection">＋摘录</button><button type="button" id="passage-actions-close" class="passage-actions-close" aria-label="收起选段操作">×</button>
       </div>
-      <div class="view-navigation-inner">
+      <button type="button" id="nav-drawer-toggle" class="nav-drawer-toggle" aria-expanded="false" aria-controls="view-nav-bar" aria-label="展开视图切换（阅读、对话、PDF、资料库）">
+        <i id="nav-current-icon" class="icon icon-book" aria-hidden="true"></i>
+        <span id="nav-current-label">阅读</span><span id="nav-toggle-badge"></span>
+        <span class="nav-drawer-chevron" aria-hidden="true">▴</span>
+      </button>
+      <div id="view-nav-bar" class="view-navigation-inner">
         <button type="button" class="view-button" data-view="read" aria-controls="pane-read"><i class="icon icon-book" aria-hidden="true"></i><span>阅读</span></button>
         <button type="button" class="view-button" id="open-discussion" aria-haspopup="dialog"><i class="icon icon-chat" aria-hidden="true"></i><span>对话<span id="context-count"></span></span></button>
         <button type="button" class="view-button" data-view="pdf" aria-controls="pane-pdf"><i class="icon icon-pdf" aria-hidden="true"></i><span>PDF</span></button>
         <button type="button" class="view-button" data-view="research" aria-controls="pane-research"><i class="icon icon-shelf" aria-hidden="true"></i><span>资料库</span></button>
+        <button type="button" class="view-button view-nav-close" id="nav-drawer-close" aria-label="收起底部导航" title="收起底部导航"><span class="nav-close-icon" aria-hidden="true">▾</span><span>收起</span></button>
       </div>
     </nav>
 

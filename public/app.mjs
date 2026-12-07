@@ -298,6 +298,7 @@ el('reader-search').onclick=openSearch;
 searchInput.oninput=runSearch;
 document.addEventListener('keydown',e=>{
   if(e.key==='Escape' && document.body.classList.contains('outline-open'))outline(false);
+  if(e.key==='Escape' && !document.body.classList.contains('nav-collapsed') && !document.querySelector('dialog[open]'))setNavOpen(false);
   if((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='k' && paper && !document.querySelector('dialog[open]')){e.preventDefault();openSearch();}
 });
 
@@ -407,7 +408,8 @@ el('edit-prose').onbeforeinput=e=>{if(e.inputType.startsWith('format'))e.prevent
 el('pane-edit').onkeydown=e=>{if((e.ctrlKey || e.metaKey) && e.key==='Enter'){e.preventDefault();void save().catch(report);}};
 el('revision-tools').ontoggle=()=>{if(editing && el('revision-tools').open)void review.refresh().catch(report);else review.stop();};
 el('discuss-selection').onclick=guard(()=>chat.open(true));el('attach-selection').onclick=guard(()=>chat.addSelection());
-el('open-discussion').onclick=guard(()=>chat.toggle());
+el('passage-actions-close').onclick=()=>showActions(false);
+el('open-discussion').onclick=guard(()=>{setNavOpen(false);return chat.toggle();});
 el('split-chat-toggle').onclick=guard(()=>chat.toggle());
 el('passage-actions').onpointerdown=e=>{if(selection && e.target.tagName==='BUTTON')e.preventDefault();};
 el('save').onclick=guard(save);
@@ -514,6 +516,33 @@ el('project-set-default').onclick=guard(async()=>{
 });
 el('native-link').onclick=()=>{if(paper)localStorage.setItem('papilot:project',paper.project.id);};
 
+const viewMeta={read:{label:'阅读',icon:'icon-book'},pdf:{label:'PDF',icon:'icon-pdf'},research:{label:'资料库',icon:'icon-shelf'}};
+function setNavOpen(open){
+  document.body.classList.toggle('nav-collapsed',!open);
+  el('nav-drawer-toggle')?.setAttribute('aria-expanded',String(open));
+}
+function syncNavToggleLabel(next){
+  const meta=viewMeta[next] || viewMeta.read;
+  const label=el('nav-current-label'), icon=el('nav-current-icon');
+  if(label)label.textContent=meta.label;
+  if(icon)icon.className='icon '+meta.icon;
+}
+setNavOpen(false);
+syncNavToggleLabel(view);
+el('nav-drawer-toggle')?.addEventListener('click',e=>{
+  e.stopPropagation();
+  setNavOpen(document.body.classList.contains('nav-collapsed'));
+});
+el('nav-drawer-close')?.addEventListener('click',e=>{
+  e.stopPropagation();
+  setNavOpen(false);
+});
+document.addEventListener('click',e=>{
+  if(!document.body.classList.contains('nav-collapsed') && !e.target.closest('.view-navigation')){
+    setNavOpen(false);
+  }
+});
+
 async function switchView(next) {
   if(!paper)return;
   const previous=view;
@@ -527,7 +556,7 @@ async function switchView(next) {
   }
   if(editing && next!=='read')closeEdit();
   if(next!=='read')reader.hideQuick();
-  view=next;showActions(actionsShown);clear();closeRef();pdf.stop();review.stop();
+  view=next;syncNavToggleLabel(next);showActions(actionsShown);clear();closeRef();pdf.stop();review.stop();
   el('chapter').hidden=next!=='read';el('location').parentElement.hidden=next!=='read';
   for (const b of nav) {
     const selected=b.dataset.view===next;
@@ -542,7 +571,7 @@ async function switchView(next) {
   if(next==='pdf')await pdf.open();
   if(next==='research')await research.open();
 }
-for(const b of nav)b.onclick=guard(()=>switchView(b.dataset.view));
+for(const b of nav)b.onclick=guard(()=>{setNavOpen(false);return switchView(b.dataset.view);});
 el('show-pdf').onclick=guard(()=>switchView('pdf'));
 el('previous').onclick=()=>move(index-1);el('next').onclick=()=>move(index+1);
 el('prev-section').onclick=()=>{
