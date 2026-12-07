@@ -711,6 +711,18 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
   el('file-ref-close').onclick=hideFileRef;
   el('file-ref-media').onclick=action(()=>activeFileRef && openMediaLightbox(activeFileRef));
   el('file-ref-preview').onclick=action(()=>loadFilePreview());
+  let previewWrap=localStorage.getItem('paper-mobile:preview-wrap')!=='0';
+  function syncPreviewWrap(){
+    const code=el('file-preview-code'), btn=el('file-preview-wrap');
+    if(code)code.classList.toggle('is-wrapped',previewWrap);
+    if(btn)btn.setAttribute('aria-pressed',String(previewWrap));
+  }
+  syncPreviewWrap();
+  el('file-preview-wrap').onclick=()=>{
+    previewWrap=!previewWrap;
+    localStorage.setItem('paper-mobile:preview-wrap',previewWrap?'1':'0');
+    syncPreviewWrap();
+  };
   el('file-preview-close').onclick=()=>previewDialog.close();
   previewDialog.addEventListener('close',()=>{previewEpoch++;previewState=null;});
   el('media-preview-close').onclick=()=>mediaDialog.close();
