@@ -105,4 +105,33 @@ test('Bridge binds a listed or pasted historical UUID to its original workspace 
   assert.equal(messages.activeWorkspace,false);assert.equal(messages.messages[0].text,'Before binding');
   const turn=await req('/turns',{id:randomUUID(),discussion:d.id,prompt:'Explain this sentence',materials:[]});
   assert.equal(turn.statusCode,200);assert.equal(calls.at(-1).action,'run');assert.deepEqual(calls.at(-1).target,route);
+  assert.equal(calls.at(-1).args.writable,false);
+  const blockedWritable=await req('/turns',{id:randomUUID(),discussion:d.id,prompt:'Edit intro',materials:[],writable:true});
+  assert.equal(blockedWritable.statusCode,409);
+  assert.match(blockedWritable.json().message || blockedWritable.json().error,/工作区已切到别的目录/);
+});
+
+test('Bridge writable turns pass writable=true when the bound workspace is active',async t=>{
+  const dir=await mkdtemp(path.join(os.tmpdir(),'reader-bridge-writable-'));
+  const cwd=path.join(dir,'paper-rewrite'),thread=randomUUID(),identity={profile:'fixture',device:randomUUID()};
+  const route={...identity,cwd,workspace:bridgeWorkspace({cwd})};
+  const calls=[];
+  const bridge={route:async()=>({...identity,cwd}),request:async(target,action,args={})=>{
+    calls.push({target,action,args});
+    const state={route,current:true,live:false,terminal:null};
+    if(action==='run')return {answer:'Updated via MCP bridge'};
+    return state;
+  }};
+  const app=Fastify(),stop=registerReading(app,{project:id=>({id,path:dir})},dir,{close(){}},bridge);
+  t.after(async()=>{await stop();await app.close();await rm(dir,{recursive:true,force:true});});
+  const req=(suffix,b)=>app.inject({url:'/api/mobile/projects/p'+suffix,method:b?'POST':'GET',payload:b});
+  const d=(await req('/discussions',{id:randomUUID(),agent:'bridge',thread,title:'Bridge rewrite',route})).json();
+  const res=await req('/turns',{id:randomUUID(),discussion:d.id,prompt:'Fix typo in intro',materials:[{label:'选中文字',file:'intro.tex',line:5,text:'Howerver'}],writable:true});
+  assert.equal(res.statusCode,200);
+  const runCall=calls.find(c=>c.action==='run');
+  assert.ok(runCall);
+  assert.equal(runCall.args.writable,true);
+  assert.doesNotMatch(runCall.args.prompt,/不修改文件或运行工具/);
+  assert.match(runCall.args.prompt,/Fix typo in intro/);
+  assert.match(runCall.args.prompt,/intro\.tex L5/);
 });

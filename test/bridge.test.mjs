@@ -31,8 +31,14 @@ test('the bridge scopes its transcript to the device and resumes the same native
   await writeFile(path.join(bin,'claude-workspace'),[
     '#!/usr/bin/env python3','import sys,json','a=sys.argv',
     'assert a[1:3]==["--controller","connect"] and a[a.index("--expected-root")+1]=="/neutral/paper"',
-    'assert a[a.index("--disallowedTools")+1]=="mcp__bridge__*" and a[a.index("--permission-mode")+1]=="dontAsk"',
-    'print(json.dumps({"result":sys.stdin.read(),"session_id":a[a.index("--resume")+1]}))'
+    'assert a[a.index("--permission-mode")+1]=="dontAsk"',
+    'if "--allowedTools" in a:',
+    '  assert a[a.index("--allowedTools")+1]=="mcp__bridge__*" and "--disallowedTools" not in a',
+    '  mode="writable:"',
+    'else:',
+    '  assert a[a.index("--disallowedTools")+1]=="mcp__bridge__*"',
+    '  mode=""',
+    'print(json.dumps({"result":mode+sys.stdin.read(),"session_id":a[a.index("--resume")+1]}))'
   ].join('\n'),{mode:0o700});
   const run=controller(dir,{profile,device,cwd,thread});
   assert.equal((await run('list')).sessions[0].id,thread);
@@ -40,6 +46,7 @@ test('the bridge scopes its transcript to the device and resumes the same native
   assert.match((await run('check',{device:randomUUID()})).error,/设备/);
   assert.match((await run('check',{thread:randomUUID()})).error,/会话 ID/);
   assert.equal((await run('run',{prompt:'Exact test question'})).answer,'Exact test question');
+  assert.equal((await run('run',{prompt:'Edit main.tex',writable:true})).answer,'writable:Edit main.tex');
 
   const oldRoot='/neutral/older workspace',oldId=randomUUID();
   const oldHash=createHash('sha256').update(oldRoot).digest('hex').slice(0,16);
@@ -67,6 +74,7 @@ test('the bridge scopes its transcript to the device and resumes the same native
   ].join('\n'),{mode:0o700});
   const resume={...old.route,activeRoot:cwd,thread:oldId,prompt:'continue'};
   assert.equal((await run('run',resume)).answer,'native continue');
+  assert.match((await run('run',{...resume,writable:true})).error,/工作区已切到别的目录/);
   const registry=path.join(dir,'.claude/sessions');await mkdir(registry);
   await writeFile(path.join(registry,process.pid+'.json'),JSON.stringify({sessionId:oldId,cwd:oldGroup,pid:process.pid}));
   assert.equal((await run('check',resume)).live,true);assert.match((await run('run',resume)).error,/原终端/);

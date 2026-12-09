@@ -739,7 +739,7 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
       }
       const namesList=added.map(a=>a.name).join('、');
       const hasImg=added.some(a=>a.kind==='image');
-      if(hasImg && !liveTmux && !writableMode && chosen.agent!=='bridge'){
+      if(hasImg && !liveTmux && (!writableMode || bridgeInactive())){
         status('已上传 '+namesList+'。提示：切到「可改文件」或联动 tmux 后 AI 才能直接查看图片内容。');
       }else{
         status('已上传 '+namesList+'，可直接发送。');
@@ -778,6 +778,8 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     materials=next;persist();renderMaterials();
   }
   function selectedItem(){const c=current();return {label:c.selected?'选中文字':'正文段落',file:c.file,line:c.entry.line,text:c.selected || c.entry.raw};}
+  const bridgeInactive=()=>chosen?.agent==='bridge' && activeWorkspace===false;
+  const canWritable=()=>Boolean(chosen && !live && !bridgeInactive());
   function controls(){
     const blocked=isBlockedLive();
     el('ask-send').disabled=posting || uploading || !!running || blocked;
@@ -793,9 +795,12 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     el('discussion-origin').textContent=chosen?(chosen.pinned?'已固定 · ':'')+names[chosen.agent]+(chosen.thread?' · '+chosen.thread.slice(0,8):''):'接回主机会话，或新建对话';
     const wBtn=el('chat-writable'), tBadge=el('chat-tmux-badge');
     if(wBtn){
-      wBtn.hidden=!chosen || chosen.agent==='bridge' || live;
-      wBtn.setAttribute('aria-pressed',String(writableMode));
-      wBtn.textContent=writableMode?'可改文件':'只读讨论';
+      wBtn.hidden=!chosen || live;
+      const inactiveBridge=bridgeInactive();
+      wBtn.disabled=inactiveBridge;
+      wBtn.setAttribute('aria-pressed',String(!inactiveBridge && writableMode));
+      wBtn.textContent=!inactiveBridge && writableMode?'可改文件':'只读讨论';
+      wBtn.title=inactiveBridge?'当前主机 Bridge 工作区已切到其他目录，历史工作区仅支持只读讨论。':chosen?.agent==='bridge'?'切换 Claude Bridge 模式：只读讨论 / 可改文件（启用主机 mcp__bridge__* 文件与命令工具）':'切换网页续聊模式：只读讨论 / 可改文件（允许执行工具和修改文件）';
     }
     if(tBadge){
       tBadge.hidden=!liveTmux;
@@ -1066,7 +1071,7 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     if(materials.some(m=>!m.text.trim()))throw new Error('请移除空摘录。');
     const prompt=rawPrompt || '请查看我上传的文件。';
     const n=epoch,p=projectId,id=crypto.randomUUID(),picked=materials.map(m=>({...m})),pickedAtts=attachments.map(a=>({...a}));
-    const useWritable=Boolean(!liveTmux && chosen.agent!=='bridge' && writableMode);
+    const useWritable=Boolean(!liveTmux && canWritable() && writableMode);
     lastTurnWasMutating=Boolean(liveTmux || useWritable);
     stopLiveSync();
     posting=true;controls();status(liveTmux?'正在发送到 tmux 终端…':'发送中…');
@@ -1180,10 +1185,14 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     void action(uploadFiles)(files);
   });
   el('chat-writable').onclick=()=>{
+    if(bridgeInactive()){
+      status('历史 Bridge 工作区未激活，仅支持只读讨论。如需改文件请在主机运行 claude-workspace switch 切回原目录。');
+      return;
+    }
     writableMode=!writableMode;
     localStorage.setItem('paper-mobile:chat-writable',writableMode?'1':'0');
     controls();
-    status(writableMode?'已开启「可改文件」：AI 可直接修改论文、运行画图或编译脚本。':'已切回「只读讨论」：仅问答，不修改文件。');
+    status(writableMode?(chosen?.agent==='bridge'?'已开启「可改文件」：Claude Bridge 可通过主机工具直接读写文件、画图或运行编译。':'已开启「可改文件」：AI 可直接修改论文、运行画图或编译脚本。'):'已切回「只读讨论」：仅问答，不修改文件。');
   };
   el('compose-toggle').onclick=()=>{const next=!composeCollapsed;setComposeCollapsed(next,true);if(!next)question.focus();};
   chatScroll.addEventListener('scroll',updateBottomButton,{passive:true});

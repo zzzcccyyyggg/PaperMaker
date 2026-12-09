@@ -158,11 +158,12 @@ def tail_messages(file, ident, limit=32):
                 out.append(entry)
     return list(out)
 
-def run_cli(route,ident,prompt,history_dir=None):
+def run_cli(route,ident,prompt,history_dir=None,writable=False):
     env=os.environ.copy()
     if history_dir is None:
+        tool_args=['--allowedTools','mcp__bridge__*'] if writable else ['--disallowedTools','mcp__bridge__*']
         args=[str(Path.home()/'.local/bin/claude-workspace'),'--controller','connect','--profile',route['profile'],
-              '--expected-device',route['device'],'--expected-root',route['cwd'],'--','--disallowedTools','mcp__bridge__*']
+              '--expected-device',route['device'],'--expected-root',route['cwd'],'--',*tool_args]
     else:
         # Use the original controller cwd and UUID for conversation-only turns.
         # The execution host may be serving a different project at this point.
@@ -174,7 +175,7 @@ def run_cli(route,ident,prompt,history_dir=None):
     args.extend(['--resume',ident] if ident else ['--no-session-persistence'])
     args.extend(['-p','--output-format','json','--permission-mode','dontAsk'])
     child=subprocess.Popen(args,cwd=history_dir,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
-    deadline=time.monotonic()+240
+    deadline=time.monotonic()+(900 if writable else 240)
     try:
         payload=prompt.encode()
         while True:
@@ -261,7 +262,10 @@ def main():
     if action=='check':return state
     if action=='history':return {'messages':tail_messages(f,ident,req.get('limit',32)),**state}
     if state['live']:raise ValueError('原终端正在使用这条会话。可复制问题到原终端，或退出原终端后在这里续聊。')
-    return {'answer':run_cli(route,ident,req['prompt'],None if state['current'] else group)}
+    writable=bool(req.get('writable'))
+    if writable and not state['current']:
+        raise ValueError('当前主机 Bridge 工作区已切到别的目录，无法在「可改文件」模式下操作文件。请先在主机运行 claude-workspace switch 切回原目录，或切回「只读讨论」。')
+    return {'answer':run_cli(route,ident,req['prompt'],None if state['current'] else group,writable=writable)}
 
 try:
     answer(main())
