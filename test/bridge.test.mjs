@@ -38,7 +38,9 @@ test('the bridge scopes its transcript to the device and resumes the same native
     'else:',
     '  assert a[a.index("--disallowedTools")+1]=="mcp__bridge__*"',
     '  mode=""',
-    'print(json.dumps({"result":mode+sys.stdin.read(),"session_id":a[a.index("--resume")+1]}))'
+    'model=(a[a.index("--model")+1]+":") if "--model" in a else ""',
+    'effort=(a[a.index("--effort")+1]+":") if "--effort" in a else ""',
+    'print(json.dumps({"result":mode+model+effort+sys.stdin.read(),"session_id":a[a.index("--resume")+1]}))'
   ].join('\n'),{mode:0o700});
   const run=controller(dir,{profile,device,cwd,thread});
   assert.equal((await run('list')).sessions[0].id,thread);
@@ -47,6 +49,9 @@ test('the bridge scopes its transcript to the device and resumes the same native
   assert.match((await run('check',{thread:randomUUID()})).error,/会话 ID/);
   assert.equal((await run('run',{prompt:'Exact test question'})).answer,'Exact test question');
   assert.equal((await run('run',{prompt:'Edit main.tex',writable:true})).answer,'writable:Edit main.tex');
+  assert.equal((await run('run',{prompt:'Check abstract',model:'sonnet',effort:'high'})).answer,'sonnet:high:Check abstract');
+  const modelsRes=await run('models');
+  assert.ok(Array.isArray(modelsRes.models) && modelsRes.models.some(m=>m.id==='opus'));
 
   const oldRoot='/neutral/older workspace',oldId=randomUUID();
   const oldHash=createHash('sha256').update(oldRoot).digest('hex').slice(0,16);

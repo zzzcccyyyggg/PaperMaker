@@ -158,7 +158,34 @@ def tail_messages(file, ident, limit=32):
                 out.append(entry)
     return list(out)
 
-def run_cli(route,ident,prompt,history_dir=None,writable=False):
+def bridge_models():
+    claude_dir=Path.home()/'.claude'
+    settings={}
+    stats={}
+    try:settings=json.loads((claude_dir/'settings.json').read_bytes())
+    except (OSError,ValueError):pass
+    try:stats=json.loads((claude_dir/'stats-cache.json').read_bytes())
+    except (OSError,ValueError):pass
+    default_model=settings.get('model') if isinstance(settings.get('model'),str) else None
+    items=[
+        {'id':'opus','label':'Opus（最新别名）'},
+        {'id':'sonnet','label':'Sonnet（最新别名）'},
+        {'id':'haiku','label':'Haiku（快速别名）'},
+        {'id':'fable','label':'Fable（别名）'},
+        {'id':'mythos','label':'Mythos（别名）'},
+    ]
+    if default_model and not any(m['id']==default_model for m in items):
+        items.insert(0,{'id':default_model,'label':default_model+'（默认）'})
+    seen={m['id'] for m in items}
+    for source in (settings.get('modelSettings'),stats.get('modelUsage')):
+        if isinstance(source,dict):
+            for key in source.keys():
+                if isinstance(key,str) and key and key not in seen:
+                    seen.add(key)
+                    items.append({'id':key,'label':key})
+    return {'defaultModel':default_model,'defaultEffort':None,'models':items,'efforts':['low','medium','high','xhigh','max']}
+
+def run_cli(route,ident,prompt,history_dir=None,writable=False,model=None,effort=None):
     env=os.environ.copy()
     if history_dir is None:
         tool_args=['--allowedTools','mcp__bridge__*'] if writable else ['--disallowedTools','mcp__bridge__*']
@@ -172,6 +199,14 @@ def run_cli(route,ident,prompt,history_dir=None,writable=False):
         args=[str(Path.home()/'.local/bin/claude'),'--safe-mode','--tools','','--strict-mcp-config',
               '--mcp-config','{"mcpServers":{}}','--setting-sources','','--disable-slash-commands',
               '--append-system-prompt','Use this native conversation and the submitted paper excerpts to answer. Project tools are offline for this turn.']
+    if model:
+        if not isinstance(model,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,119}',model):
+            raise ValueError('模型名称无效。')
+        args.extend(['--model',model])
+    if effort:
+        if not isinstance(effort,str) or effort not in ('low','medium','high','xhigh','max'):
+            raise ValueError('推理深度无效。')
+        args.extend(['--effort',effort])
     args.extend(['--resume',ident] if ident else ['--no-session-persistence'])
     args.extend(['-p','--output-format','json','--permission-mode','dontAsk'])
     child=subprocess.Popen(args,cwd=history_dir,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
@@ -214,6 +249,7 @@ def main():
     if not re.fullmatch(r'[0-9a-f]{16}',key) or (root is not None and
             (not Path(root).is_absolute() or workspace_id(root)!=key)):raise ValueError('Bridge 工作区标识与原目录不一致。')
     current=workspace_id(active_root)
+    if action=='models':return bridge_models()
     if action=='translate':
         if root!=active_root:raise ValueError('Bridge 当前工作区已变化。')
         return {'answer':run_cli(req,None,req['prompt'])}
@@ -265,7 +301,7 @@ def main():
     writable=bool(req.get('writable'))
     if writable and not state['current']:
         raise ValueError('当前主机 Bridge 工作区已切到别的目录，无法在「可改文件」模式下操作文件。请先在主机运行 claude-workspace switch 切回原目录，或切回「只读讨论」。')
-    return {'answer':run_cli(route,ident,req['prompt'],None if state['current'] else group,writable=writable)}
+    return {'answer':run_cli(route,ident,req['prompt'],None if state['current'] else group,writable=writable,model=req.get('model') or None,effort=req.get('effort') or None)}
 
 try:
     answer(main())

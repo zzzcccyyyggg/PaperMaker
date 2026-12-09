@@ -281,15 +281,17 @@
         </details>
         <div id="question-shortcuts" class="button-group" hidden><button type="button" id="ask-explain" class="button button-quiet">解释这句</button><button type="button" id="ask-origin" class="button button-quiet">问出处</button></div>
         <div id="chat-attachments" class="chat-attachments" hidden aria-label="已上传待发送的文件"></div>
+        <div id="chat-slash-menu" class="chat-slash-menu" role="listbox" aria-label="快捷斜杠命令" hidden></div>
         <input type="file" id="chat-file-input" multiple hidden>
-        <label class="visually-hidden" for="question">给当前对话发消息</label><textarea id="question" rows="2" placeholder="想问出处、含义，或拖入 / 粘贴图片、PDF、TXT…" aria-label="给当前对话发消息"></textarea>
+        <label class="visually-hidden" for="question">给当前对话发消息</label><textarea id="question" rows="2" placeholder="输入问题，或用 /model 切模型、/effort 调深度、拖入图片 / PDF…" aria-label="给当前对话发消息"></textarea>
         <p id="chat-status" class="status" role="status"></p>
         <div class="composer-actions"><button type="button" id="terminal-handoff" class="button button-quiet">主机终端</button><button id="chat-refresh" class="button button-quiet" type="button">刷新记录</button>
           <button type="button" id="chat-upload-btn" class="button button-outline chat-mode-btn" title="上传图片、PDF、TXT 等文件（也支持直接粘贴截图或拖入）">＋文件</button>
           <span id="chat-tmux-badge" class="chat-tmux-badge" hidden>● tmux 同步</span>
+          <button type="button" id="chat-model" class="button button-outline chat-mode-btn chat-model-btn" title="切换当前对话的模型与推理深度（也可直接输入 /model）" hidden>模型 · 默认</button>
           <button type="button" id="chat-writable" class="button button-outline chat-mode-btn" aria-pressed="false" title="开启后允许 AI 直接编辑文件、运行画图或编译脚本" hidden>只读讨论</button>
           <button type="button" id="compose-toggle" class="button button-quiet" aria-expanded="true">收起输入</button>
-          <button type="button" class="button button-outline" id="ask-stop" hidden>停止回答</button><button type="button" class="button button-primary" id="ask-send">发送</button></div>
+          <button type="button" id="ask-stop" hidden class="button button-outline">停止回答</button><button type="button" class="button button-primary" id="ask-send">发送</button></div>
         <div id="handoff-panel" hidden><code id="resume-command"></code><div class="button-group"><a id="ssh-terminal" class="button button-outline" hidden>打开手机 SSH 客户端</a><button id="copy-resume" class="button button-outline" type="button">复制恢复命令</button><button id="copy-question" class="button button-outline" type="button">复制问题和摘录</button></div></div>
       </div>
     </dialog>
@@ -320,6 +322,32 @@
         <label class="field">使用的助手<select id="new-agent"><option value="codex">Codex</option><option value="claude">Claude Code</option><option value="agy">本机 AGY · Antigravity</option></select></label>
         <button id="create-discussion" class="button button-primary" type="button">新建并使用</button></details>
       <p id="picker-status" class="status" role="status"></p>
+    </dialog>
+    <dialog id="model-picker-dialog" class="project-dialog model-dialog" aria-labelledby="model-picker-title">
+      <div class="dialog-header">
+        <h2 id="model-picker-title">切换模型与推理深度</h2>
+        <div class="button-group">
+          <button type="button" id="model-picker-refresh" class="button button-outline">刷新列表</button>
+          <button type="button" id="model-picker-close" class="button button-quiet">关闭</button>
+        </div>
+      </div>
+      <p id="model-picker-meta" class="shelf-meta"></p>
+      <section id="model-effort-section" class="model-section">
+        <h3 class="picker-heading">推理深度（Effort）</h3>
+        <div id="model-effort-list" class="model-effort-pills" role="group" aria-label="推理深度"></div>
+      </section>
+      <section class="model-section">
+        <h3 class="picker-heading">可用模型</h3>
+        <label class="visually-hidden" for="model-filter">筛选模型</label>
+        <input type="search" id="model-filter" placeholder="筛选模型名称或 ID…" autocomplete="off" spellcheck="false">
+        <div id="model-list" class="model-list" role="listbox" aria-label="模型列表"></div>
+      </section>
+      <div class="model-custom-row">
+        <label class="visually-hidden" for="model-custom-input">自定义模型 ID</label>
+        <input type="text" id="model-custom-input" placeholder="或直接输入任意模型 ID / 别名（如 sonnet、claude-opus-5-5）" autocapitalize="off" spellcheck="false">
+        <button type="button" id="model-custom-apply" class="button button-primary">应用</button>
+      </div>
+      <p id="model-picker-status" class="status" role="status"></p>
     </dialog>
     <dialog id="file-preview-dialog" class="project-dialog preview-dialog" aria-labelledby="file-preview-title">
       <div class="dialog-header">

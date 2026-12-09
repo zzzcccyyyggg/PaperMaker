@@ -27,14 +27,15 @@ function button(label,fn){
 const shellQuote=s=>"'"+s.replaceAll("'","'\"'\"'")+"'";
 export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLayoutChange,onFilesChanged,report,notice}){
   const dialog=el('discussion-dialog'), dialogHome=dialog.parentNode, dock=el('chat-dock'), resizer=el('chat-resizer'), splitBtn=el('split-chat-toggle'), navChatBtn=el('open-discussion');
-  const picker=el('discussion-picker'), previewDialog=el('file-preview-dialog'), mediaDialog=el('media-preview-dialog'), question=el('question'), compose=el('discussion-compose'), chatScroll=el('chat-scroll');
+  const picker=el('discussion-picker'), modelDialog=el('model-picker-dialog'), slashMenu=el('chat-slash-menu'), previewDialog=el('file-preview-dialog'), mediaDialog=el('media-preview-dialog'), question=el('question'), compose=el('discussion-compose'), chatScroll=el('chat-scroll');
   const desktopQuery=window.matchMedia('(min-width: 66rem)');
   let sshUrl=null,terminalTarget=null,activeWorkspace=null,activeFileRef=null,previewState=null,previewEpoch=0,previewDirReturn=null,mediaState=null,mediaEpoch=0,mediaVersion=0,autoScrollUntil=0,docked=false;
-  let projectId='',chosen=null,choices=[],materials=[],attachments=[],epoch=0,running=null,live=false,liveTmux=null,posting=false,uploading=false;
+  let projectId='',chosen=null,choices=[],materials=[],attachments=[],epoch=0,running=null,live=false,liveTmux=null,liveModel=null,posting=false,uploading=false;
   let composeCollapsed=false,userToggledCompose=false,historyLimit=32,pendingStartedAt=0,pendingTimer=null,lastPendingPreview='';
   let writableMode=localStorage.getItem('paper-mobile:chat-writable')==='1';
   let liveSyncTimer=null, bgStatusTimer=null, lastHistoryKey='', lastTurnWasMutating=false;
-  const backgroundRunning=new Set(), unreadTabs=new Set();
+  const backgroundRunning=new Set(), unreadTabs=new Set(), modelCatalogMap=new Map();
+  let slashItems=[], slashIndex=0, modelLoading=false;
   const isOpen=()=>docked || dialog.open;
   const isBlockedLive=()=>Boolean(live && !liveTmux);
   const base=(id=projectId)=>'/api/mobile/projects/'+encodeURIComponent(id);
@@ -662,7 +663,7 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
   function loadProject(){
     const id=current().projectId;
     if(projectId===id)return;
-    projectId=id;chosen=null;choices=[];activeWorkspace=null;backgroundRunning.clear();unreadTabs.clear();stopBgStatusSync();host.reset();
+    projectId=id;chosen=null;choices=[];activeWorkspace=null;liveModel=null;backgroundRunning.clear();unreadTabs.clear();stopBgStatusSync();hideSlashMenu();host.reset();
     loadComposerDraft(null);
     renderTabs();
   }
@@ -780,6 +781,17 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
   function selectedItem(){const c=current();return {label:c.selected?'选中文字':'正文段落',file:c.file,line:c.entry.line,text:c.selected || c.entry.raw};}
   const bridgeInactive=()=>chosen?.agent==='bridge' && activeWorkspace===false;
   const canWritable=()=>Boolean(chosen && !live && !bridgeInactive());
+  function currentModelLabel(){
+    if(!chosen)return '默认';
+    const baseModel=chosen.model || liveModel?.label || '默认';
+    const eff=chosen.effort || (!chosen.model && liveModel?.effort) || null;
+    const hasEff=eff && baseModel.toLowerCase().includes(eff.toLowerCase());
+    return eff && !hasEff?baseModel+' · '+eff:baseModel;
+  }
+  function hideSlashMenu(){
+    slashItems=[];slashIndex=0;
+    if(slashMenu){slashMenu.hidden=true;slashMenu.replaceChildren();}
+  }
   function controls(){
     const blocked=isBlockedLive();
     el('ask-send').disabled=posting || uploading || !!running || blocked;
@@ -793,7 +805,17 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     el('pick-discussion').textContent=chosen?'切换对话':'连接主机对话';
     el('ask-send').textContent=!chosen?'选择对话':liveTmux?'发到终端':'发送';
     el('discussion-origin').textContent=chosen?(chosen.pinned?'已固定 · ':'')+names[chosen.agent]+(chosen.thread?' · '+chosen.thread.slice(0,8):''):'接回主机会话，或新建对话';
-    const wBtn=el('chat-writable'), tBadge=el('chat-tmux-badge');
+    const mBtn=el('chat-model'), wBtn=el('chat-writable'), tBadge=el('chat-tmux-badge');
+    if(mBtn){
+      mBtn.hidden=!chosen;
+      mBtn.disabled=posting || uploading || !!running;
+      if(chosen){
+        const label=currentModelLabel();
+        mBtn.textContent='模型 · '+label;
+        mBtn.classList.toggle('is-custom',Boolean(chosen.model || chosen.effort));
+        mBtn.title='当前模型：'+label+'（点此切换，或在输入框直接输入 /model）';
+      }
+    }
     if(wBtn){
       wBtn.hidden=!chosen || live;
       const inactiveBridge=bridgeInactive();
@@ -904,7 +926,7 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
   }
   function applyHistoryResponse(r,n,follow,scrollMode){
     const wasAtBottom=isNearBottom(), prevTop=chatScroll.scrollTop, prevHeight=chatScroll.scrollHeight;
-    chosen=r.discussion;live=r.live;liveTmux=r.liveTmux || null;terminalTarget=r.terminal;activeWorkspace=r.activeWorkspace;running=r.running;
+    chosen=r.discussion;live=r.live;liveTmux=r.liveTmux || null;liveModel=r.liveModel || null;terminalTarget=r.terminal;activeWorkspace=r.activeWorkspace;running=r.running;
     lastHistoryKey=historySignature(r);
     clearPendingCard();controls();el('messages').replaceChildren();
     if(r.hasMore && historyLimit<256){
@@ -989,7 +1011,7 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     }
     const n=++epoch;el('materials').open=false;
     userToggledCompose=Boolean(attach || draftText);if(userToggledCompose)composeCollapsed=false;
-    running=null;live=false;liveTmux=null;terminalTarget=null;activeWorkspace=null;stopLiveSync();posting=true;controls();el('messages').replaceChildren();updateBottomButton();status('读取对话…');
+    running=null;live=false;liveTmux=null;liveModel=null;terminalTarget=null;activeWorkspace=null;stopLiveSync();hideSlashMenu();posting=true;controls();el('messages').replaceChildren();updateBottomButton();status('读取对话…');
     try{
       if(!await menu(n))return;
       if(pendingAttach)add([pendingAttach]);
@@ -1021,7 +1043,7 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     const n=++epoch;chosen=row;unreadTabs.delete(row.id);backgroundRunning.delete(row.id);
     if(!choices.some(c=>c.id===row.id))choices=[row,...choices];
     loadComposerDraft(row.id);
-    historyLimit=32;userToggledCompose=false;running=null;live=false;liveTmux=null;terminalTarget=null;activeWorkspace=null;stopLiveSync();clearPendingCard();posting=true;controls();scheduleBgStatusSync();
+    historyLimit=32;userToggledCompose=false;running=null;live=false;liveTmux=null;liveModel=null;terminalTarget=null;activeWorkspace=null;stopLiveSync();hideSlashMenu();clearPendingCard();posting=true;controls();scheduleBgStatusSync();
     if(picker.open)picker.close();el('messages').replaceChildren();updateBottomButton();status('读取原会话…');
     try{await api(url(row)+'/settings',{select:true});if(n===epoch)await history(n);}
     finally{if(n===epoch){posting=false;controls();}}
@@ -1063,10 +1085,322 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     if(bound)Object.assign(b,host.source());
     pickerStatus('连接中…');const d=await api(base()+'/discussions',b);await use(d);
   }
+  const modelStatus=text=>{const node=el('model-picker-status');if(node)node.textContent=text || '';};
+  function announceStatus(text){
+    message({role:'status',text});
+    chatScroll.scrollTop=chatScroll.scrollHeight;
+    updateBottomButton();
+  }
+  async function loadModels(refresh=false){
+    if(!chosen)return null;
+    const d=chosen;
+    if(!refresh && modelCatalogMap.has(d.agent))return modelCatalogMap.get(d.agent);
+    modelLoading=true;
+    try{
+      const data=await api(url(d)+'/models'+(refresh?'?refresh=1':''));
+      modelCatalogMap.set(d.agent,data);
+      if(chosen?.id===d.id){
+        if(data.liveModel!==undefined)liveModel=data.liveModel;
+        controls();
+      }
+      return data;
+    }finally{modelLoading=false;}
+  }
+  function syncDiscussionRow(updated){
+    if(!updated?.id)return;
+    if(chosen?.id===updated.id)chosen={...chosen,...updated};
+    const idx=choices.findIndex(c=>c.id===updated.id);
+    if(idx>=0)choices[idx]={...choices[idx],...updated};
+  }
+  async function applyModelChange(patch,{closeDialog=false,announceInFeed=false}={}){
+    if(!chosen)return null;
+    const d=chosen;
+    const hasModel='model' in patch, hasEffort='effort' in patch;
+    modelStatus('正在应用…');
+    status('正在切换模型配置…');
+    const res=await api(url(d)+'/model',patch);
+    syncDiscussionRow(res.discussion);
+    if(res.liveModel)liveModel=res.liveModel;
+    controls();
+    const parts=[];
+    if(hasModel)parts.push(res.discussion.model?'模型：'+res.discussion.model:'模型：已恢复默认');
+    if(hasEffort)parts.push(res.discussion.effort?'推理深度：'+res.discussion.effort:'推理深度：已恢复默认');
+    if(res.appliedLive)parts.push('已同步到 tmux 终端');
+    let msg='已切换 · '+parts.join(' · ');
+    if(res.output){
+      const brief=res.output.split('\n').map(l=>l.trim()).filter(l=>/Model |switched|already set|effort/i.test(l)).slice(-2).join('\n');
+      if(brief)msg+='\n'+brief;
+    }
+    status(msg.split('\n')[0]);
+    modelStatus(msg.split('\n')[0]);
+    if(announceInFeed)announceStatus(msg);
+    if(modelDialog?.open){
+      if(closeDialog)modelDialog.close();
+      else renderModelPicker();
+    }
+    return res;
+  }
+  function renderModelPicker(){
+    if(!chosen || !modelDialog)return;
+    const catalog=modelCatalogMap.get(chosen.agent) || {models:[],efforts:['low','medium','high','xhigh','max'],defaultModel:null};
+    const metaParts=[names[chosen.agent] || chosen.agent];
+    metaParts.push('当前：'+currentModelLabel());
+    if(catalog.defaultModel)metaParts.push('宿主默认：'+catalog.defaultModel);
+    if(liveTmux)metaParts.push('将直接向 tmux（'+liveTmux.target+'）发送 /model');
+    el('model-picker-meta').textContent=metaParts.join(' · ');
+
+    const effortHost=el('model-effort-list');
+    effortHost.replaceChildren();
+    const efforts=catalog.efforts?.length?catalog.efforts:['low','medium','high','xhigh','max'];
+    const makeEffortBtn=(value,label)=>{
+      const btn=document.createElement('button');
+      btn.type='button';btn.className='model-effort-pill';
+      btn.textContent=label;
+      btn.setAttribute('aria-pressed',String((chosen.effort || null)===value));
+      btn.onclick=action(()=>applyModelChange({effort:value}),modelStatus);
+      return btn;
+    };
+    effortHost.append(makeEffortBtn(null,'默认'));
+    for(const level of efforts)effortHost.append(makeEffortBtn(level,level));
+
+    const filter=(el('model-filter').value || '').trim().toLowerCase();
+    const listHost=el('model-list');
+    listHost.replaceChildren();
+    const addRow=(id,label,sub,selected)=>{
+      const btn=document.createElement('button');
+      btn.type='button';btn.className='model-row';btn.setAttribute('role','option');
+      btn.setAttribute('aria-selected',String(selected));
+      const main=document.createElement('span');main.className='model-row-main';
+      const lbl=document.createElement('span');lbl.className='model-row-label';lbl.textContent=label;
+      main.append(lbl);
+      if(sub && sub!==label){
+        const idEl=document.createElement('span');idEl.className='model-row-id';idEl.textContent=sub;
+        main.append(idEl);
+      }
+      btn.append(main);
+      if(selected){
+        const mark=document.createElement('span');mark.className='model-row-mark';mark.textContent='✓';
+        btn.append(mark);
+      }
+      btn.onclick=action(()=>applyModelChange({model:id},{closeDialog:true}),modelStatus);
+      listHost.append(btn);
+    };
+    if(!filter || '默认 default reset'.includes(filter)){
+      addRow(null,'恢复默认'+(catalog.defaultModel?'（'+catalog.defaultModel+'）':''),'跟随宿主 CLI 配置',!chosen.model);
+    }
+    const items=(catalog.models || []).filter(m=>!filter || m.id.toLowerCase().includes(filter) || (m.label || '').toLowerCase().includes(filter));
+    for(const m of items){
+      addRow(m.id,m.label || m.id,m.id,chosen.model===m.id);
+    }
+    if(chosen.model && !items.some(m=>m.id===chosen.model) && (!filter || chosen.model.toLowerCase().includes(filter))){
+      addRow(chosen.model,chosen.model+'（当前自定义）',chosen.model,true);
+    }
+    if(!items.length && filter){
+      const hint=document.createElement('p');hint.className='shelf-meta';
+      hint.textContent='列表里没有匹配项，可直接点下方「应用」使用自定义模型 ID。';
+      listHost.append(hint);
+    }
+  }
+  async function openModelPicker({focusEffort=false}={}){
+    if(!chosen){await pick();return;}
+    hideSlashMenu();
+    el('model-filter').value='';
+    el('model-custom-input').value=chosen.model || '';
+    modelStatus(modelCatalogMap.has(chosen.agent)?'':'正在读取可用模型…');
+    if(!modelDialog.open)modelDialog.showModal();
+    renderModelPicker();
+    if(focusEffort)el('model-effort-list').querySelector('button')?.focus();
+    else el('model-filter').focus();
+    try{
+      await loadModels(false);
+      if(modelDialog.open){modelStatus('');renderModelPicker();}
+    }catch(e){if(modelDialog.open)modelStatus(e.message);}
+  }
+  function buildSlashSuggestions(raw){
+    if(!chosen || !raw.startsWith('/') || raw.includes('\n'))return [];
+    const text=raw.slice(1);
+    const spaceIdx=text.search(/\s/);
+    if(spaceIdx<0){
+      const q=text.toLowerCase();
+      const baseCmds=[
+        {cmd:'/model',desc:'打开模型选择器，或输入 /model <模型名>',fill:'/model ',runPicker:true},
+        {cmd:'/effort',desc:'切换推理深度（low / medium / high / xhigh / max / default）',fill:'/effort '},
+        {cmd:'/mode',desc:'切换模式：/mode write（可改文件）或 /mode read（只读讨论）',fill:'/mode '},
+        ...(liveTmux?[{cmd:'/tmux',desc:'向活终端 '+liveTmux.target+' 发送原生命令（如 /tmux /usage）',fill:'/tmux '}]:[]),
+        {cmd:'/help',desc:'查看所有快捷斜杠命令与当前模型状态',fill:'/help',execute:true},
+      ];
+      return baseCmds.filter(c=>c.cmd.slice(1).startsWith(q));
+    }
+    const head=text.slice(0,spaceIdx).toLowerCase();
+    const arg=text.slice(spaceIdx+1).trim().toLowerCase();
+    if(head==='model'){
+      const catalog=modelCatalogMap.get(chosen.agent);
+      if(!catalog && !modelLoading){
+        void loadModels(false).then(()=>{if(question.value.startsWith('/model'))updateSlashMenu();}).catch(()=>{});
+      }
+      const list=[
+        {cmd:'/model default',desc:'恢复宿主默认模型'+(catalog?.defaultModel?'（'+catalog.defaultModel+'）':''),fill:'/model default',execute:true},
+        ...(catalog?.models || []).map(m=>({
+          cmd:'/model '+m.id,
+          desc:(m.label && m.label!==m.id?m.label:'')+(chosen.model===m.id?' · 当前':''),
+          fill:'/model '+m.id,
+          execute:true,
+        })),
+      ];
+      const filtered=list.filter(item=>!arg || item.cmd.toLowerCase().includes(arg) || item.desc.toLowerCase().includes(arg));
+      return filtered.slice(0,12);
+    }
+    if(head==='effort'){
+      const levels=['default','low','medium','high','xhigh','max',...(chosen.agent==='agy'?['none']:[])];
+      return levels.filter(l=>!arg || l.startsWith(arg)).map(l=>({
+        cmd:'/effort '+l,
+        desc:l==='default'?'恢复默认推理深度':'将推理深度设为 '+l+(chosen.effort===l?' · 当前':''),
+        fill:'/effort '+l,
+        execute:true,
+      }));
+    }
+    if(head==='mode'){
+      const modes=[
+        {cmd:'/mode write',desc:'开启「可改文件」（允许读写文件与运行命令）',fill:'/mode write',execute:true},
+        {cmd:'/mode read',desc:'切回「只读讨论」（仅问答不改文件）',fill:'/mode read',execute:true},
+      ];
+      return modes.filter(m=>!arg || m.cmd.includes(arg) || m.desc.includes(arg));
+    }
+    return [];
+  }
+  function renderSlashMenu(){
+    if(!slashMenu)return;
+    slashMenu.replaceChildren();
+    if(!slashItems.length){slashMenu.hidden=true;return;}
+    slashIndex=Math.max(0,Math.min(slashIndex,slashItems.length-1));
+    slashMenu.hidden=false;
+    for(const [idx,item] of slashItems.entries()){
+      const btn=document.createElement('button');
+      btn.type='button';
+      btn.className='chat-slash-item'+(idx===slashIndex?' is-active':'');
+      btn.setAttribute('role','option');
+      btn.setAttribute('aria-selected',String(idx===slashIndex));
+      const cmdEl=document.createElement('span');cmdEl.className='chat-slash-cmd';cmdEl.textContent=item.cmd;
+      const descEl=document.createElement('span');descEl.className='chat-slash-desc';descEl.textContent=item.desc;
+      btn.append(cmdEl,descEl);
+      btn.onmousedown=e=>e.preventDefault();
+      btn.onclick=()=>applySlashChoice(item,true);
+      slashMenu.append(btn);
+    }
+  }
+  function updateSlashMenu(){
+    const raw=question.value;
+    if(!chosen || !raw.startsWith('/') || raw.includes('\n')){hideSlashMenu();return;}
+    slashItems=buildSlashSuggestions(raw);
+    slashIndex=0;
+    renderSlashMenu();
+  }
+  function applySlashChoice(item,shouldRun){
+    if(!item)return;
+    if(shouldRun && item.runPicker && question.value.trim()==='/model'){
+      question.value='';persist();hideSlashMenu();
+      void action(()=>openModelPicker())();
+      return;
+    }
+    question.value=item.fill;
+    persist();
+    if(shouldRun && item.execute){
+      hideSlashMenu();
+      void action(send)();
+      return;
+    }
+    updateSlashMenu();
+    question.focus();
+  }
+  async function tryHandleSlashCommand(rawPrompt){
+    if(!rawPrompt.startsWith('/') || rawPrompt.includes('\n') || attachments.length)return false;
+    const match=/^\/([a-z]+)(?:\s+([\s\S]+))?$/i.exec(rawPrompt);
+    if(!match)return false;
+    const cmd=match[1].toLowerCase();
+    const arg=(match[2] || '').trim();
+    const clearInput=()=>{question.value='';persist();hideSlashMenu();};
+    if(cmd==='model'){
+      clearInput();
+      if(!arg){await openModelPicker();return true;}
+      const target=/^(default|reset|默认)$/i.test(arg)?null:arg;
+      await applyModelChange({model:target},{announceInFeed:true});
+      return true;
+    }
+    if(cmd==='effort'){
+      clearInput();
+      if(!arg){await openModelPicker({focusEffort:true});return true;}
+      const target=/^(default|reset|默认)$/i.test(arg)?null:arg.toLowerCase();
+      await applyModelChange({effort:target},{announceInFeed:true});
+      return true;
+    }
+    if(cmd==='mode'){
+      clearInput();
+      if(liveTmux){
+        announceStatus('当前对话已联动运行中的 tmux（'+liveTmux.target+'），终端自身权限直接生效。');
+        return true;
+      }
+      if(!arg){
+        el('chat-writable').click();
+        announceStatus('当前模式：'+(writableMode && !bridgeInactive()?'可改文件':'只读讨论'));
+        return true;
+      }
+      const wantWrite=/^(write|rw|edit|on|1|true|可改文件)$/i.test(arg);
+      const wantRead=/^(read|ro|readonly|off|0|false|只读|只读讨论)$/i.test(arg);
+      if(!wantWrite && !wantRead){
+        announceStatus('用法：/mode write（可改文件）或 /mode read（只读讨论）');
+        return true;
+      }
+      if(wantWrite && bridgeInactive()){
+        announceStatus('历史 Bridge 工作区未激活，仅支持只读讨论。请先在主机执行 claude-workspace switch 切回原目录。');
+        return true;
+      }
+      writableMode=wantWrite;
+      localStorage.setItem('paper-mobile:chat-writable',writableMode?'1':'0');
+      controls();
+      const text=writableMode?'已开启「可改文件」模式。':'已切回「只读讨论」模式。';
+      status(text);
+      announceStatus(text);
+      return true;
+    }
+    if(cmd==='tmux'){
+      clearInput();
+      if(!arg){
+        announceStatus('用法：/tmux <终端命令>，例如 /tmux /usage 或 /tmux /compact');
+        return true;
+      }
+      if(!liveTmux){
+        announceStatus('当前对话未联动运行中的 tmux 终端，无法执行 /tmux 命令。');
+        return true;
+      }
+      status('正在向 tmux（'+liveTmux.target+'）发送 '+arg+'…');
+      const res=await api(url()+'/tmux-command',{command:arg});
+      if(res.liveModel){liveModel=res.liveModel;controls();}
+      status('已在 tmux（'+res.target+'）执行 '+arg);
+      announceStatus('tmux（'+res.target+'）执行 '+arg+'：\n'+(res.output || '（已发送）'));
+      return true;
+    }
+    if(cmd==='help'){
+      clearInput();
+      const lines=[
+        '快捷斜杠命令：',
+        '• /model — 打开模型选择器；/model <模型名> 直接切换；/model default 恢复默认',
+        '• /effort <low|medium|high|xhigh|max|default> — 切换推理深度',
+        '• /mode <write|read> — 切换「可改文件 / 只读讨论」',
+        ...(liveTmux?['• /tmux <命令> — 向活终端 '+liveTmux.target+' 发送原生命令（如 /tmux /usage）']:[]),
+        '',
+        '当前状态：'+(names[chosen.agent] || chosen.agent)+' · 模型 '+currentModelLabel()+' · '+(liveTmux?'tmux 联动（'+liveTmux.target+'）':(writableMode && !bridgeInactive()?'可改文件':'只读讨论')),
+      ];
+      announceStatus(lines.join('\n'));
+      return true;
+    }
+    return false;
+  }
   async function send(){
-    if(posting || uploading || running || isBlockedLive())return;
+    if(posting || uploading || running)return;
     if(!chosen){await pick();return;}
     const rawPrompt=question.value.trim();
+    if(rawPrompt && await tryHandleSlashCommand(rawPrompt))return;
+    if(isBlockedLive())return;
     if(!rawPrompt && !attachments.length){question.focus();return;}
     if(materials.some(m=>!m.text.trim()))throw new Error('请移除空摘录。');
     const prompt=rawPrompt || '请查看我上传的文件。';
@@ -1134,8 +1468,41 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
   function suggest(text){question.value=text;persist();question.focus();}
   el('ask-explain').onclick=()=>suggest('这句话是什么意思？请结合我们之前的讨论解释一下。');
   el('ask-origin').onclick=()=>suggest('这句话的出处是什么？请给出能核对的文献或原文。如果现有材料不足，请说明。');
-  question.oninput=persist;
-  question.addEventListener('keydown',e=>{if((e.ctrlKey || e.metaKey) && e.key==='Enter'){e.preventDefault();action(send)();}});
+  question.oninput=()=>{persist();updateSlashMenu();};
+  question.addEventListener('keydown',e=>{
+    if(slashMenu && !slashMenu.hidden && slashItems.length){
+      if(e.key==='ArrowDown'){e.preventDefault();slashIndex=(slashIndex+1)%slashItems.length;renderSlashMenu();return;}
+      if(e.key==='ArrowUp'){e.preventDefault();slashIndex=(slashIndex-1+slashItems.length)%slashItems.length;renderSlashMenu();return;}
+      if(e.key==='Tab'){e.preventDefault();applySlashChoice(slashItems[slashIndex],false);return;}
+      if(e.key==='Escape'){e.preventDefault();hideSlashMenu();return;}
+      if(e.key==='Enter' && !e.shiftKey && !e.isComposing){
+        e.preventDefault();
+        applySlashChoice(slashItems[slashIndex],true);
+        return;
+      }
+    }
+    if(e.key==='Enter' && !e.shiftKey && !e.isComposing && /^\/(?:model|effort|mode|tmux|help)(?:\s+[^\n]*)?$/i.test(question.value.trim())){
+      e.preventDefault();hideSlashMenu();action(send)();return;
+    }
+    if((e.ctrlKey || e.metaKey) && e.key==='Enter'){e.preventDefault();hideSlashMenu();action(send)();}
+  });
+  el('chat-model').onclick=action(()=>openModelPicker());
+  el('model-picker-close').onclick=()=>modelDialog.close();
+  el('model-picker-refresh').onclick=action(async()=>{
+    modelStatus('正在刷新可用模型…');
+    await loadModels(true);
+    modelStatus('已刷新。');
+    renderModelPicker();
+  },modelStatus);
+  el('model-filter').oninput=renderModelPicker;
+  el('model-custom-apply').onclick=action(()=>{
+    const v=el('model-custom-input').value.trim();
+    if(!v)throw new Error('请输入模型 ID 或别名。');
+    return applyModelChange({model:v},{closeDialog:true});
+  },modelStatus);
+  el('model-custom-input').addEventListener('keydown',e=>{
+    if(e.key==='Enter'){e.preventDefault();el('model-custom-apply').click();}
+  });
   el('pick-discussion').onclick=action(pick);el('picker-close').onclick=()=>picker.close();
   el('chat-close').onclick=()=>closePanel(true);
   el('pick-more').onclick=()=>closePanel(false);
@@ -1272,5 +1639,5 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     await openFile(paperFile,line);
   });
   return {open,toggle,autoOpenDesktop,async openWithDraft(text){loadProject();userToggledCompose=true;composeCollapsed=false;await open(false,{draftText:text});setComposeCollapsed(false,true);question.focus();},addSelection(){add([selectedItem()]);notice('已加入本次对话的摘录。');},loadProject,
-    reset(){stopLiveSync();stopBgStatusSync();backgroundRunning.clear();unreadTabs.clear();if(previewDialog.open)previewDialog.close();if(mediaDialog.open)mediaDialog.close();if(picker.open)picker.close();if(docked)unmountDocked(true);else if(dialog.open)dialog.close();clearPendingCard();hideFileRef();persist();epoch++;historyLimit=32;projectId='';chosen=null;choices=[];live=false;liveTmux=null;materials=[];attachments=[];renderMaterials();renderAttachments();renderTabs();}};
+    reset(){stopLiveSync();stopBgStatusSync();backgroundRunning.clear();unreadTabs.clear();hideSlashMenu();if(modelDialog?.open)modelDialog.close();if(previewDialog.open)previewDialog.close();if(mediaDialog.open)mediaDialog.close();if(picker.open)picker.close();if(docked)unmountDocked(true);else if(dialog.open)dialog.close();clearPendingCard();hideFileRef();persist();epoch++;historyLimit=32;projectId='';chosen=null;choices=[];live=false;liveTmux=null;liveModel=null;materials=[];attachments=[];renderMaterials();renderAttachments();renderTabs();}};
 }
