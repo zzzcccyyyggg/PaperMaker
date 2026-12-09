@@ -60,6 +60,12 @@ test('Bridge discussions persist model/effort, list models, and forward them on 
           efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
         };
       }
+      if (action === 'slash') {
+        if (args.prompt === '/usage') return { output: 'Current session: 56% used' };
+        if (args.prompt === '/context') return { output: '## Context Usage\n\n**Tokens:** 4.3k / 1m' };
+        if (args.prompt === '/model') return { output: 'Current model: `Opus 5.5`' };
+        return { output: 'ok:' + args.prompt };
+      }
       const state = { route, current: true, live: false, terminal: null };
       if (action === 'run') return { answer: 'Answer using ' + (args.model || 'default') + '/' + (args.effort || 'default') };
       return state;
@@ -75,13 +81,23 @@ test('Bridge discussions persist model/effort, list models, and forward them on 
   assert.equal(catalog.currentModel, null);
   assert.deepEqual(catalog.models.map(m => m.id), ['opus', 'sonnet']);
 
+  // Inline /usage, /context, /model, /model sonnet via /slash endpoint
+  const usageRes = (await req('/discussions/' + d.id + '/slash', { command: '/usage' })).json();
+  assert.equal(usageRes.format, 'pre');
+  assert.match(usageRes.text, /56% used/);
+  const ctxRes = (await req('/discussions/' + d.id + '/slash', { command: '/context' })).json();
+  assert.equal(ctxRes.format, 'markdown');
+  assert.match(ctxRes.text, /Context Usage/);
+  const listModelRes = (await req('/discussions/' + d.id + '/slash', { command: '/model' })).json();
+  assert.match(listModelRes.text, /Current model: `Opus 5\.5`/);
+  assert.ok(listModelRes.actions.some(a => a.command === '/model sonnet'));
+  const switchViaSlash = (await req('/discussions/' + d.id + '/slash', { command: '/model sonnet' })).json();
+  assert.equal(switchViaSlash.discussion.model, 'sonnet');
+  const effortViaSlash = (await req('/discussions/' + d.id + '/slash', { command: '/effort high' })).json();
+  assert.equal(effortViaSlash.discussion.effort, 'high');
+
   // Claude/Bridge rejects effort=none
   assert.equal((await req('/discussions/' + d.id + '/model', { effort: 'none' })).statusCode, 400);
-
-  const switched = (await req('/discussions/' + d.id + '/model', { model: 'sonnet', effort: 'high' })).json();
-  assert.equal(switched.discussion.model, 'sonnet');
-  assert.equal(switched.discussion.effort, 'high');
-  assert.equal(switched.appliedLive, false);
 
   const turn = await req('/turns', { id: randomUUID(), discussion: d.id, prompt: 'Check section 2', materials: [] });
   assert.equal(turn.statusCode, 200);
@@ -89,12 +105,13 @@ test('Bridge discussions persist model/effort, list models, and forward them on 
   assert.equal(runCall.args.model, 'sonnet');
   assert.equal(runCall.args.effort, 'high');
 
-  const resetRes = (await req('/discussions/' + d.id + '/model', { model: 'default', effort: 'default' })).json();
+  const resetRes = (await req('/discussions/' + d.id + '/slash', { command: '/model default' })).json();
   assert.equal(resetRes.discussion.model, null);
-  assert.equal(resetRes.discussion.effort, null);
+  const resetEff = (await req('/discussions/' + d.id + '/slash', { command: '/effort default' })).json();
+  assert.equal(resetEff.discussion.effort, null);
 });
 
-test('Live tmux discussion executes /model and /tmux commands directly in the pane', async t => {
+test('Live tmux discussion maps /model, /status, and /tmux commands inline', async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'reader-models-tmux-'));
   const thread = randomUUID();
   const sent = [];
@@ -105,7 +122,7 @@ test('Live tmux discussion executes /model and /tmux commands directly in the pa
     runLiveTmuxCommand: async (_pane, cmd) => {
       sent.push(cmd);
       return {
-        output: cmd.startsWith('/model ') ? 'Model switched to Claude Opus 5.5 (High)' : 'Usage: 12% remaining',
+        output: cmd.startsWith('/model ') ? 'Model switched to Claude Opus 5.5 (High)' : 'CLI output for ' + cmd,
         paneTail: '? for shortcuts    auto · Claude Opus 5.5 · high\n',
       };
     },
@@ -125,14 +142,11 @@ test('Live tmux discussion executes /model and /tmux commands directly in the pa
   const msgs = (await req('/discussions/' + d.id + '/messages')).json();
   assert.deepEqual(msgs.liveModel, { label: 'Gemini 4 Neon', effort: 'xhigh' });
 
-  const switched = (await req('/discussions/' + d.id + '/model', { model: 'claude-opus-5-5-high' })).json();
-  assert.equal(switched.appliedLive, true);
+  const switched = (await req('/discussions/' + d.id + '/slash', { command: '/model claude-opus-5-5-high' })).json();
+  assert.match(switched.text, /Model switched to Claude Opus 5\.5/);
   assert.deepEqual(switched.liveModel, { label: 'Claude Opus 5.5', effort: 'high' });
-  assert.deepEqual(sent, ['/model claude-opus-5-5-high']);
 
-  const cmdRes = (await req('/discussions/' + d.id + '/tmux-command', { command: '/usage' })).json();
-  assert.equal(cmdRes.ok, true);
-  assert.equal(cmdRes.target, 'paper:0.0');
-  assert.match(cmdRes.output, /Usage:/);
-  assert.deepEqual(sent, ['/model claude-opus-5-5-high', '/usage']);
+  const statusRes = (await req('/discussions/' + d.id + '/slash', { command: '/status' })).json();
+  assert.match(statusRes.text, /CLI output for \/status/);
+  assert.deepEqual(sent, ['/model claude-opus-5-5-high', '/status']);
 });

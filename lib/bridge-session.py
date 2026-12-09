@@ -185,10 +185,10 @@ def bridge_models():
                     items.append({'id':key,'label':key})
     return {'defaultModel':default_model,'defaultEffort':None,'models':items,'efforts':['low','medium','high','xhigh','max']}
 
-def run_cli(route,ident,prompt,history_dir=None,writable=False,model=None,effort=None):
+def run_cli(route,ident,prompt,history_dir=None,writable=False,model=None,effort=None,slash=False):
     env=os.environ.copy()
     if history_dir is None:
-        tool_args=['--allowedTools','mcp__bridge__*'] if writable else ['--disallowedTools','mcp__bridge__*']
+        tool_args=['--allowedTools','mcp__bridge__*'] if (writable and not slash) else ['--disallowedTools','mcp__bridge__*']
         args=[str(Path.home()/'.local/bin/claude-workspace'),'--controller','connect','--profile',route['profile'],
               '--expected-device',route['device'],'--expected-root',route['cwd'],'--',*tool_args]
     else:
@@ -197,8 +197,10 @@ def run_cli(route,ident,prompt,history_dir=None,writable=False,model=None,effort
         if history_dir.is_symlink() or not history_dir.is_dir():raise ValueError('控制端上的原会话目录已移走。')
         for key in ('WORKSPACE_BRIDGE_TOKEN','WORKSPACE_BRIDGE_BINDING'):env.pop(key,None)
         args=[str(Path.home()/'.local/bin/claude'),'--safe-mode','--tools','','--strict-mcp-config',
-              '--mcp-config','{"mcpServers":{}}','--setting-sources','','--disable-slash-commands',
-              '--append-system-prompt','Use this native conversation and the submitted paper excerpts to answer. Project tools are offline for this turn.']
+              '--mcp-config','{"mcpServers":{}}','--setting-sources','']
+        if not slash:
+            args.extend(['--disable-slash-commands',
+                         '--append-system-prompt','Use this native conversation and the submitted paper excerpts to answer. Project tools are offline for this turn.'])
     if model:
         if not isinstance(model,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,119}',model):
             raise ValueError('模型名称无效。')
@@ -208,11 +210,14 @@ def run_cli(route,ident,prompt,history_dir=None,writable=False,model=None,effort
             raise ValueError('推理深度无效。')
         args.extend(['--effort',effort])
     args.extend(['--resume',ident] if ident else ['--no-session-persistence'])
-    args.extend(['-p','--output-format','json','--permission-mode','dontAsk'])
+    if slash:
+        args.extend(['-p',prompt,'--output-format','json','--permission-mode','dontAsk'])
+    else:
+        args.extend(['-p','--output-format','json','--permission-mode','dontAsk'])
     child=subprocess.Popen(args,cwd=history_dir,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,start_new_session=True)
-    deadline=time.monotonic()+(900 if writable else 240)
+    deadline=time.monotonic()+(900 if writable else 120 if slash else 240)
     try:
-        payload=prompt.encode()
+        payload=b'' if slash else prompt.encode()
         while True:
             try:
                 output,error=child.communicate(payload,timeout=.5)
@@ -225,11 +230,14 @@ def run_cli(route,ident,prompt,history_dir=None,writable=False,model=None,effort
         if child.returncode:
             details=(output+error).lower()
             if b'401' in details or b'authentication' in details:raise ValueError('控制端 Claude 登录未通过。')
-            raise ValueError('控制端未完成回答，请在原终端查看会话状态。')
+            raise ValueError('控制端未完成命令，请在原终端查看会话状态。' if slash else '控制端未完成回答，请在原终端查看会话状态。')
         result=json.loads(output)
-        if result.get('is_error') or (ident and result.get('session_id')!=ident) or not isinstance(result.get('result'),str):
+        if result.get('is_error'):
+            raise ValueError(str(result.get('result') or '控制端命令执行失败。')[:220])
+        if not slash and ((ident and result.get('session_id')!=ident) or not isinstance(result.get('result'),str)):
             raise ValueError('控制端未返回指定会话的回答。')
-        return result['result']
+        text=result.get('result')
+        return text if isinstance(text,str) else ''
     finally:
         if child.poll() is None:
             try:os.killpg(child.pid,signal.SIGTERM);child.wait(timeout=2)
@@ -253,7 +261,7 @@ def main():
     if action=='translate':
         if root!=active_root:raise ValueError('Bridge 当前工作区已变化。')
         return {'answer':run_cli(req,None,req['prompt'])}
-    if action not in ('workspaces','list','check','history','run'):raise ValueError('无效的会话操作。')
+    if action not in ('workspaces','list','check','history','run','slash'):raise ValueError('无效的会话操作。')
     all_groups=action=='workspaces' or (req.get('all') is True and action in ('list','check'))
     base=Path.home()/'.local/share/claude-workspace-bridge/sessions'/profile
     groups=workspace_groups(base,key,all_groups)
@@ -298,6 +306,10 @@ def main():
     if action=='check':return state
     if action=='history':return {'messages':tail_messages(f,ident,req.get('limit',32)),**state}
     if state['live']:raise ValueError('原终端正在使用这条会话。可复制问题到原终端，或退出原终端后在这里续聊。')
+    if action=='slash':
+        cmd=str(req.get('prompt') or '').strip()
+        if not cmd.startswith('/') or '\n' in cmd or len(cmd)>300:raise ValueError('无效的斜杠命令。')
+        return {'output':run_cli(route,ident,cmd,None if state['current'] else group,model=req.get('model') or None,effort=req.get('effort') or None,slash=True)}
     writable=bool(req.get('writable'))
     if writable and not state['current']:
         raise ValueError('当前主机 Bridge 工作区已切到别的目录，无法在「可改文件」模式下操作文件。请先在主机运行 claude-workspace switch 切回原目录，或切回「只读讨论」。')
