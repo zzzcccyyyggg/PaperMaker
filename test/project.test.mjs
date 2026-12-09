@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { copyPaper, sessionProject } from '../lib/projects.mjs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { copyPaper, openPaper, sessionProject } from '../lib/projects.mjs';
+const exec = promisify(execFile);
 import { loadPaper, evidenceFor, closestBlock, searchPaperBlocks } from '../public/paper.mjs';
 
 test('an imported copy owns its edits and keeps the original CLI working directory', async t => {
@@ -50,4 +53,30 @@ test('the reader follows the selected document, resolves references, and recover
   assert.equal(found.hits[0].index, 1);
   assert.equal(searchPaperBlocks(paper, 's/first.tex tab:t').total, 1);
   assert.equal(searchPaperBlocks(paper, 'nonexistent-token').total, 0);
+});
+
+test('openPaper resolves a non-ignored subfolder of a parent Git repo directly to its repo root and main file', async t => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'paper-mobile-sub-'));
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const repo = path.join(base, 'COLSO-Artifact');
+  const sub = path.join(repo, 'paper-rewrite');
+  const ignoredSub = path.join(repo, 'ignored-paper');
+  await fs.mkdir(sub, { recursive: true });
+  await fs.mkdir(ignoredSub, { recursive: true });
+  await fs.writeFile(path.join(repo, '.gitignore'), '/ignored-paper\n');
+  await fs.writeFile(path.join(sub, 'main.tex'), '\\documentclass{article}\n\\begin{document}Hello rewrite.\\end{document}\n');
+  await fs.writeFile(path.join(ignoredSub, 'main.tex'), '\\documentclass{article}\n\\begin{document}Ignored.\\end{document}\n');
+  await exec('git', ['init', '-q', repo]);
+  await exec('git', ['-C', repo, 'add', '.gitignore', 'paper-rewrite/main.tex']);
+  await exec('git', ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@localhost', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'init']);
+
+  let registered = null;
+  const workspace = {
+    projectByPath: p => (registered && registered.path === p ? registered : undefined),
+    addProject: async (p, name) => (registered = { id: 'colso-live', path: p, name }),
+  };
+
+  const res = await openPaper(workspace, { path: sub });
+  assert.equal(res.project.path, await fs.realpath(repo));
+  await assert.rejects(openPaper(workspace, { path: ignoredSub }), /\.gitignore/);
 });

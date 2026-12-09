@@ -200,6 +200,9 @@ test('discussions support scoped file preview, history pagination, live progress
   assert.equal(polling.progress.preview, '部分流式预览');
   assert.ok(polling.progress.elapsedMs >= 0);
 
+  const runningMenu = (await api('/discussions')).json();
+  assert.equal(runningMenu.discussions.find(d => d.id === discussionId)?.running, true);
+
   const busyDelete = await api(`/discussions/${discussionId}/delete`, {});
   assert.equal(busyDelete.statusCode, 409);
 
@@ -208,6 +211,9 @@ test('discussions support scoped file preview, history pagination, live progress
   const doneTurn = (await api(`/turns/${turnId}`)).json();
   assert.equal(doneTurn.status, 'done');
   assert.equal(doneTurn.answer, '最终完整回答');
+
+  const idleMenu = (await api('/discussions')).json();
+  assert.equal(idleMenu.discussions.find(d => d.id === discussionId)?.running, false);
 
   // Delete succeeds once idle
   const removed = await api(`/discussions/${discussionId}/delete`, {});

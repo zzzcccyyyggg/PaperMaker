@@ -4,6 +4,7 @@ import { isPreviewableMediaPath, renderMarkdown, shortenFilePath } from './chat-
 const el = id => document.getElementById(id);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const names={codex:'Codex',claude:'Claude Code',bridge:'Claude Workspace · Bridge',agy:'Antigravity CLI'};
+const shortNames={codex:'Codex',claude:'Claude',bridge:'Bridge',agy:'AGY'};
 function savedFolders(choices){
   const entries=choices.map(d=>({d,route:d.route?JSON.parse(d.route):{}}));
   const knownPaths=new Map(), groups=new Map();
@@ -32,12 +33,41 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
   let projectId='',chosen=null,choices=[],materials=[],attachments=[],epoch=0,running=null,live=false,liveTmux=null,posting=false,uploading=false;
   let composeCollapsed=false,userToggledCompose=false,historyLimit=32,pendingStartedAt=0,pendingTimer=null,lastPendingPreview='';
   let writableMode=localStorage.getItem('paper-mobile:chat-writable')==='1';
-  let liveSyncTimer=null, lastHistoryKey='', lastTurnWasMutating=false;
+  let liveSyncTimer=null, bgStatusTimer=null, lastHistoryKey='', lastTurnWasMutating=false;
+  const backgroundRunning=new Set(), unreadTabs=new Set();
   const isOpen=()=>docked || dialog.open;
   const isBlockedLive=()=>Boolean(live && !liveTmux);
   const base=(id=projectId)=>'/api/mobile/projects/'+encodeURIComponent(id);
   const chosenCwd=()=>{try{return chosen?.route?JSON.parse(chosen.route).cwd || '':'';}catch{return '';}};
   function stopLiveSync(){clearInterval(liveSyncTimer);liveSyncTimer=null;}
+  function stopBgStatusSync(){clearInterval(bgStatusTimer);bgStatusTimer=null;}
+  function scheduleBgStatusSync(){
+    stopBgStatusSync();
+    if(!isOpen() || !projectId || !backgroundRunning.size)return;
+    const snapProject=projectId;
+    bgStatusTimer=setInterval(()=>{
+      if(projectId!==snapProject || !isOpen() || !backgroundRunning.size || document.visibilityState==='hidden')return;
+      void api(base(snapProject)+'/discussions').then(r=>{
+        if(projectId!==snapProject || !isOpen())return;
+        choices=r.discussions;
+        let changed=false;
+        for(const d of choices){
+          if(d.running && d.id!==chosen?.id){
+            if(!backgroundRunning.has(d.id)){backgroundRunning.add(d.id);changed=true;}
+          }else if(!d.running && backgroundRunning.has(d.id)){
+            backgroundRunning.delete(d.id);
+            if(d.id!==chosen?.id)unreadTabs.add(d.id);
+            changed=true;
+          }
+        }
+        for(const id of [...backgroundRunning]){
+          if(!choices.some(d=>d.id===id)){backgroundRunning.delete(id);changed=true;}
+        }
+        if(changed){renderTabs();onFilesChanged?.();}
+        if(!backgroundRunning.size)stopBgStatusSync();
+      }).catch(()=>{});
+    },2500);
+  }
   function historySignature(r){
     const last=r.messages?.at(-1);
     return JSON.stringify([r.live,r.liveTmux?.target||null,r.running||null,r.messages?.length||0,last?.role||'',last?.text?.length||0,last?.text?.slice(-80)||'']);
@@ -64,7 +94,7 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     if(navChatBtn)navChatBtn.setAttribute('aria-pressed',String(docked));
   }
   function onPanelClosed(){
-    epoch++;posting=false;running=null;liveTmux=null;stopLiveSync();clearPendingCard();hideFileRef();persist();
+    epoch++;posting=false;running=null;liveTmux=null;stopLiveSync();stopBgStatusSync();clearPendingCard();hideFileRef();persist();
   }
   function mountDocked(){
     if(docked)return;
@@ -563,18 +593,78 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
   const status=t=>{el('chat-status').textContent=t || '';};
   const pickerStatus=t=>{el('picker-status').textContent=t || '';};
   const action=(fn,onError=status)=>(...args)=>{void Promise.resolve().then(()=>fn(...args)).catch(e=>onError(e.message));};
-  const draftKey=()=> 'paper-mobile:composer:'+projectId;
-  function shortcuts(){el('question-shortcuts').hidden=!materials.length || Boolean(question.value.trim());}
-  function persist(){shortcuts();if(projectId)localStorage.setItem(draftKey(),JSON.stringify({question:question.value,materials,attachments}));}
-  function loadProject(){
-    const id=current().projectId;
-    if(projectId===id)return;
-    projectId=id;chosen=null;choices=[];activeWorkspace=null;host.reset();let d;
-    try{d=JSON.parse(localStorage.getItem(draftKey()) || '{}');}catch{d={};}
-    question.value=d.question ?? localStorage.getItem('paper-mobile:question:'+id) ?? '';
+  const draftKey=(discId=chosen?.id)=>discId?('paper-mobile:composer:'+projectId+':'+discId):('paper-mobile:composer:'+projectId);
+  function hasSavedDraft(discId){
+    if(!projectId || !discId || discId===chosen?.id)return false;
+    try{
+      const d=JSON.parse(localStorage.getItem(draftKey(discId)) || '{}');
+      return Boolean((d.question && d.question.trim()) || d.materials?.length || d.attachments?.length);
+    }catch{return false;}
+  }
+  function loadComposerDraft(discId){
+    if(!projectId)return;
+    let d=null;
+    if(discId){
+      try{const raw=localStorage.getItem(draftKey(discId));if(raw)d=JSON.parse(raw);}catch{d=null;}
+    }
+    if(!d){
+      try{
+        const legacy=localStorage.getItem('paper-mobile:composer:'+projectId);
+        if(legacy && !discId)d=JSON.parse(legacy);
+      }catch{d=null;}
+    }
+    if(!d)d={};
+    question.value=d.question ?? (!discId?(localStorage.getItem('paper-mobile:question:'+projectId) ?? ''):'');
     materials=Array.isArray(d.materials)?d.materials:[];
     attachments=Array.isArray(d.attachments)?d.attachments:[];
     renderMaterials();renderAttachments();
+  }
+  function shortcuts(){el('question-shortcuts').hidden=!materials.length || Boolean(question.value.trim());}
+  function persist(){shortcuts();if(projectId)localStorage.setItem(draftKey(),JSON.stringify({question:question.value,materials,attachments}));}
+  function renderTabs(){
+    const host=el('chat-tabs');
+    if(!host)return;
+    host.replaceChildren();
+    if(!choices.length){host.hidden=true;return;}
+    host.hidden=false;
+    let activeBtn=null;
+    for(const d of choices){
+      const isSelected=d.id===chosen?.id;
+      const isRunning=isSelected?Boolean(running):Boolean(d.running || backgroundRunning.has(d.id));
+      const isUnread=!isSelected && unreadTabs.has(d.id);
+      const hasDraft=!isSelected && hasSavedDraft(d.id);
+      const btn=document.createElement('button');
+      btn.type='button';btn.className='chat-tab';btn.setAttribute('role','tab');
+      btn.setAttribute('aria-selected',String(isSelected));
+      btn.title=(d.pinned?'★ ':'')+d.title+' ('+(names[d.agent]||d.agent)+')'+(isRunning?' · 正在生成回答':isUnread?' · 有新回复':'');
+      if(isRunning){
+        const dot=document.createElement('span');dot.className='chat-tab-dot is-running';dot.setAttribute('aria-hidden','true');btn.append(dot);
+      }else if(isUnread){
+        const dot=document.createElement('span');dot.className='chat-tab-dot is-unread';dot.setAttribute('aria-hidden','true');btn.append(dot);
+      }
+      const tag=document.createElement('span');tag.className='chat-tab-agent';tag.textContent=shortNames[d.agent] || d.agent;
+      const title=document.createElement('span');title.className='chat-tab-title';title.textContent=(d.pinned?'★ ':'')+d.title;
+      btn.append(tag,title);
+      if(hasDraft){
+        const mark=document.createElement('span');mark.className='chat-tab-draft';mark.textContent='✎';mark.setAttribute('aria-label','有草稿');btn.append(mark);
+      }
+      btn.onclick=()=>{if(!isSelected)void action(()=>use(d))();};
+      host.append(btn);
+      if(isSelected)activeBtn=btn;
+    }
+    const addBtn=document.createElement('button');
+    addBtn.type='button';addBtn.className='chat-tab chat-tab-add';addBtn.textContent='＋';
+    addBtn.title='连接或新建更多对话';addBtn.setAttribute('aria-label','连接或新建更多对话');
+    addBtn.onclick=action(pick);
+    host.append(addBtn);
+    if(activeBtn)activeBtn.scrollIntoView({inline:'nearest',block:'nearest'});
+  }
+  function loadProject(){
+    const id=current().projectId;
+    if(projectId===id)return;
+    projectId=id;chosen=null;choices=[];activeWorkspace=null;backgroundRunning.clear();unreadTabs.clear();stopBgStatusSync();host.reset();
+    loadComposerDraft(null);
+    renderTabs();
   }
   function openAttachmentPreview(att){
     if(!att?.path || !chosen)return;
@@ -717,6 +807,7 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     el('handoff-panel').hidden=true;
     hideFileRef();
     renderAttachments();
+    renderTabs();
     if(!userToggledCompose)setComposeCollapsed(Boolean(blocked && !question.value.trim() && !materials.length && !attachments.length));
     else setComposeCollapsed(composeCollapsed);
   }
@@ -840,7 +931,9 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
       if(n!==epoch)return;
       if(j.status!=='running'){
         const shouldReloadPaper=j.status==='done' && (lastTurnWasMutating || Boolean(liveTmux));
-        running=null;lastTurnWasMutating=false;mediaVersion++;clearPendingCard();
+        running=null;lastTurnWasMutating=false;mediaVersion++;
+        const entry=choices.find(c=>c.id===d);if(entry)entry.running=false;
+        clearPendingCard();
         await history(n,false,'preserve');
         if(shouldReloadPaper)onFilesChanged?.();
         if(j.error)status(j.error);
@@ -854,34 +947,48 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     const r=await api(base()+'/discussions');if(n!==epoch)return false;
     sshUrl=r.ssh;choices=r.discussions;
     const agent=localStorage.getItem('paper-mobile:agent:'+projectId),previous=localStorage.getItem('paper-mobile:chat:'+projectId+':'+agent);
-    chosen=choices.find(d=>d.id===r.selected) || choices.find(d=>d.pinned) || choices.find(d=>d.agent===agent && d.thread===previous) || null;
+    const nextChosen=choices.find(d=>d.id===r.selected) || choices.find(d=>d.pinned) || choices.find(d=>d.agent===agent && d.thread===previous) || null;
+    if(nextChosen && nextChosen.id!==chosen?.id){
+      chosen=nextChosen;
+      loadComposerDraft(chosen.id);
+    }else{
+      chosen=nextChosen;
+    }
+    backgroundRunning.clear();
+    for(const d of choices){
+      if(d.running && d.id!==chosen?.id)backgroundRunning.add(d.id);
+    }
+    if(chosen)unreadTabs.delete(chosen.id);
+    renderTabs();
+    scheduleBgStatusSync();
     return true;
   }
-  async function open(attach=false,{auto=false}={}){
+  async function open(attach=false,{auto=false,draftText=''}={}){
     loadProject();
+    const pendingAttach=attach?selectedItem():null;
     if(desktopQuery.matches){
       const alreadyDocked=docked;
       if(!alreadyDocked){
         mountDocked();
         if(!auto)localStorage.setItem('paper-mobile:desktop-chat','1');
       }
-      if(attach){
-        add([selectedItem()]);
-        userToggledCompose=true;setComposeCollapsed(false,true);
-        if(alreadyDocked && (chosen || choices.length)){question.focus();return;}
-      }else if(alreadyDocked && chosen && !auto){
-        question.focus();return;
+      if(alreadyDocked && (chosen || choices.length)){
+        if(pendingAttach){add([pendingAttach]);userToggledCompose=true;setComposeCollapsed(false,true);}
+        if(draftText){question.value=draftText;persist();userToggledCompose=true;setComposeCollapsed(false,true);}
+        if(!auto)question.focus();
+        return;
       }
     }else{
       if(docked)unmountDocked(false);
-      if(attach)add([selectedItem()]);
       if(!dialog.open)dialog.showModal();
     }
     const n=++epoch;el('materials').open=false;
-    userToggledCompose=attach;if(attach)composeCollapsed=false;
+    userToggledCompose=Boolean(attach || draftText);if(userToggledCompose)composeCollapsed=false;
     running=null;live=false;liveTmux=null;terminalTarget=null;activeWorkspace=null;stopLiveSync();posting=true;controls();el('messages').replaceChildren();updateBottomButton();status('读取对话…');
     try{
       if(!await menu(n))return;
+      if(pendingAttach)add([pendingAttach]);
+      if(draftText){question.value=draftText;persist();}
       status('');
       if(chosen)await history(n);
     }catch(e){if(n===epoch)status(e.message);}
@@ -898,7 +1005,18 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
   }
   async function use(row){
     if(!isOpen() || (row.project && row.project!==projectId))return;
-    const n=++epoch;chosen=row;historyLimit=32;userToggledCompose=false;running=null;live=false;liveTmux=null;terminalTarget=null;activeWorkspace=null;stopLiveSync();clearPendingCard();posting=true;controls();
+    if(chosen?.id && chosen.id!==row.id){
+      persist();
+      if(running){
+        backgroundRunning.add(chosen.id);
+        const prevEntry=choices.find(c=>c.id===chosen.id);
+        if(prevEntry)prevEntry.running=true;
+      }
+    }
+    const n=++epoch;chosen=row;unreadTabs.delete(row.id);backgroundRunning.delete(row.id);
+    if(!choices.some(c=>c.id===row.id))choices=[row,...choices];
+    loadComposerDraft(row.id);
+    historyLimit=32;userToggledCompose=false;running=null;live=false;liveTmux=null;terminalTarget=null;activeWorkspace=null;stopLiveSync();clearPendingCard();posting=true;controls();scheduleBgStatusSync();
     if(picker.open)picker.close();el('messages').replaceChildren();updateBottomButton();status('读取原会话…');
     try{await api(url(row)+'/settings',{select:true});if(n===epoch)await history(n);}
     finally{if(n===epoch){posting=false;controls();}}
@@ -964,7 +1082,10 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
         persist();renderMaterials();renderAttachments();
       }
       if(n!==epoch)return;
-      chosen=d;running=id;message({role:'user',text:prompt,materials:picked,attachments:pickedAtts},{eagerMedia:true});updatePending(createdTurn?.progress || {startedAt:Date.now(),stage:liveTmux?'已发送到终端，等待回复…':'正在思考…',preview:''});chatScroll.scrollTop=chatScroll.scrollHeight;updateBottomButton();status(liveTmux?'已发送到终端（'+liveTmux.target+'），回复会自动同步回这里。':'正在回答，可返回阅读。');
+      chosen=d;running=id;
+      const activeEntry=choices.find(c=>c.id===d.id);if(activeEntry)activeEntry.running=true;
+      renderTabs();
+      message({role:'user',text:prompt,materials:picked,attachments:pickedAtts},{eagerMedia:true});updatePending(createdTurn?.progress || {startedAt:Date.now(),stage:liveTmux?'已发送到终端，等待回复…':'正在思考…',preview:''});chatScroll.scrollTop=chatScroll.scrollHeight;updateBottomButton();status(liveTmux?'已发送到终端（'+liveTmux.target+'），回复会自动同步回这里。':'正在回答，可返回阅读。');
       void watch(d.id,id,n).catch(e=>{if(n===epoch)status(e.message);});
     }finally{if(n===epoch){posting=false;controls();}}
   }
@@ -1141,6 +1262,6 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     if(!docked)closePanel(false);
     await openFile(paperFile,line);
   });
-  return {open,toggle,autoOpenDesktop,async openWithDraft(text){loadProject();question.value=text;persist();userToggledCompose=true;composeCollapsed=false;await open(false);setComposeCollapsed(false,true);question.focus();},addSelection(){add([selectedItem()]);notice('已加入本次对话的摘录。');},loadProject,
-    reset(){stopLiveSync();if(previewDialog.open)previewDialog.close();if(mediaDialog.open)mediaDialog.close();if(picker.open)picker.close();if(docked)unmountDocked(true);else if(dialog.open)dialog.close();clearPendingCard();hideFileRef();persist();epoch++;historyLimit=32;projectId='';chosen=null;live=false;liveTmux=null;materials=[];attachments=[];renderMaterials();renderAttachments();}};
+  return {open,toggle,autoOpenDesktop,async openWithDraft(text){loadProject();userToggledCompose=true;composeCollapsed=false;await open(false,{draftText:text});setComposeCollapsed(false,true);question.focus();},addSelection(){add([selectedItem()]);notice('已加入本次对话的摘录。');},loadProject,
+    reset(){stopLiveSync();stopBgStatusSync();backgroundRunning.clear();unreadTabs.clear();if(previewDialog.open)previewDialog.close();if(mediaDialog.open)mediaDialog.close();if(picker.open)picker.close();if(docked)unmountDocked(true);else if(dialog.open)dialog.close();clearPendingCard();hideFileRef();persist();epoch++;historyLimit=32;projectId='';chosen=null;choices=[];live=false;liveTmux=null;materials=[];attachments=[];renderMaterials();renderAttachments();renderTabs();}};
 }
