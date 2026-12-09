@@ -24,12 +24,12 @@ function button(label,fn){
   const node=document.createElement('button');node.type='button';node.className='button button-outline';node.textContent=label;node.onclick=fn;return node;
 }
 const shellQuote=s=>"'"+s.replaceAll("'","'\"'\"'")+"'";
-export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutChange,onFilesChanged,report,notice}){
+export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLayoutChange,onFilesChanged,report,notice}){
   const dialog=el('discussion-dialog'), dialogHome=dialog.parentNode, dock=el('chat-dock'), resizer=el('chat-resizer'), splitBtn=el('split-chat-toggle'), navChatBtn=el('open-discussion');
   const picker=el('discussion-picker'), previewDialog=el('file-preview-dialog'), mediaDialog=el('media-preview-dialog'), question=el('question'), compose=el('discussion-compose'), chatScroll=el('chat-scroll');
   const desktopQuery=window.matchMedia('(min-width: 66rem)');
   let sshUrl=null,terminalTarget=null,activeWorkspace=null,activeFileRef=null,previewState=null,previewEpoch=0,previewDirReturn=null,mediaState=null,mediaEpoch=0,mediaVersion=0,autoScrollUntil=0,docked=false;
-  let projectId='',chosen=null,choices=[],materials=[],epoch=0,running=null,live=false,liveTmux=null,posting=false;
+  let projectId='',chosen=null,choices=[],materials=[],attachments=[],epoch=0,running=null,live=false,liveTmux=null,posting=false,uploading=false;
   let composeCollapsed=false,userToggledCompose=false,historyLimit=32,pendingStartedAt=0,pendingTimer=null,lastPendingPreview='';
   let writableMode=localStorage.getItem('paper-mobile:chat-writable')==='1';
   let liveSyncTimer=null, lastHistoryKey='', lastTurnWasMutating=false;
@@ -565,14 +565,99 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
   const action=(fn,onError=status)=>(...args)=>{void Promise.resolve().then(()=>fn(...args)).catch(e=>onError(e.message));};
   const draftKey=()=> 'paper-mobile:composer:'+projectId;
   function shortcuts(){el('question-shortcuts').hidden=!materials.length || Boolean(question.value.trim());}
-  function persist(){shortcuts();if(projectId)localStorage.setItem(draftKey(),JSON.stringify({question:question.value,materials}));}
+  function persist(){shortcuts();if(projectId)localStorage.setItem(draftKey(),JSON.stringify({question:question.value,materials,attachments}));}
   function loadProject(){
     const id=current().projectId;
     if(projectId===id)return;
     projectId=id;chosen=null;choices=[];activeWorkspace=null;host.reset();let d;
     try{d=JSON.parse(localStorage.getItem(draftKey()) || '{}');}catch{d={};}
     question.value=d.question ?? localStorage.getItem('paper-mobile:question:'+id) ?? '';
-    materials=Array.isArray(d.materials)?d.materials:[];renderMaterials();
+    materials=Array.isArray(d.materials)?d.materials:[];
+    attachments=Array.isArray(d.attachments)?d.attachments:[];
+    renderMaterials();renderAttachments();
+  }
+  function openAttachmentPreview(att){
+    if(!att?.path || !chosen)return;
+    if(att.kind==='image' || att.kind==='pdf' || isPreviewableMediaPath(att.path)){
+      void openMediaLightbox({path:att.path,basename:att.name || att.path.split('/').pop()});
+      return;
+    }
+    openPreviewTarget({path:att.path,basename:att.name || att.path.split('/').pop()});
+  }
+  function renderAttachments(){
+    const host=el('chat-attachments');
+    if(!host)return;
+    host.replaceChildren();
+    host.hidden=!attachments.length;
+    for(const [i,att] of attachments.entries()){
+      const chip=document.createElement('div');
+      chip.className='chat-att-chip';
+      const openBtn=document.createElement('button');
+      openBtn.type='button';openBtn.className='chat-att-open';
+      openBtn.title='预览 '+att.name;
+      openBtn.onclick=()=>openAttachmentPreview(att);
+      if(chosen && (att.kind==='image' || att.kind==='pdf')){
+        const thumb=document.createElement('img');
+        thumb.className='chat-att-thumb';
+        thumb.alt=att.name;
+        thumb.src=mediaImageUrl(att.path,{page:1,scale:400});
+        thumb.onerror=()=>thumb.remove();
+        openBtn.append(thumb);
+      }else{
+        const badge=document.createElement('span');
+        badge.className='chat-att-badge';
+        badge.textContent=fileExtBadge(att.name,'file');
+        openBtn.append(badge);
+      }
+      const info=document.createElement('span');
+      info.className='chat-att-info';
+      const name=document.createElement('span');
+      name.className='chat-att-name';name.textContent=att.name;
+      const size=document.createElement('span');
+      size.className='chat-att-size';size.textContent=typeof att.size==='number'?formatBytes(att.size):(att.sizeLabel || '');
+      info.append(name,size);
+      openBtn.append(info);
+      const rm=document.createElement('button');
+      rm.type='button';rm.className='chat-att-rm';rm.setAttribute('aria-label','移除 '+att.name);rm.textContent='×';
+      rm.onclick=()=>{attachments.splice(i,1);persist();renderAttachments();};
+      chip.append(openBtn,rm);
+      host.append(chip);
+    }
+  }
+  async function uploadFiles(fileList){
+    const files=Array.from(fileList || []).filter(Boolean);
+    if(!files.length)return;
+    if(!upload)throw new Error('当前环境不支持上传文件。');
+    if(!chosen){await pick();status('请先选择或新建一条对话，再上传文件。');return;}
+    if(attachments.length+files.length>8)throw new Error('一次最多附带 8 个文件，请先移除部分附件。');
+    for(const f of files){
+      if(!f.size)throw new Error('不能上传空文件：'+(f.name || '未命名'));
+      if(f.size>25*1024*1024)throw new Error('文件过大（超过 25 MB）：'+f.name);
+    }
+    const n=epoch, disc=chosen;
+    uploading=true;controls();
+    if(composeCollapsed)setComposeCollapsed(false,true);
+    const added=[];
+    try{
+      for(const f of files){
+        status('正在上传 '+(f.name || '文件')+'…');
+        const saved=await upload(url(disc)+'/uploads',f);
+        if(n!==epoch)return;
+        attachments.push(saved);
+        added.push(saved);
+        persist();renderAttachments();
+      }
+      const namesList=added.map(a=>a.name).join('、');
+      const hasImg=added.some(a=>a.kind==='image');
+      if(hasImg && !liveTmux && !writableMode && chosen.agent!=='bridge'){
+        status('已上传 '+namesList+'。提示：切到「可改文件」或联动 tmux 后 AI 才能直接查看图片内容。');
+      }else{
+        status('已上传 '+namesList+'，可直接发送。');
+      }
+      question.focus();
+    }finally{
+      if(n===epoch){uploading=false;controls();}
+    }
   }
   function updateMaterialSummary(){
     el('materials-summary').textContent='本次摘录（'+materials.length+'）'+(materials.length?' · '+materials[0].text.replace(/\s+/g,' ').slice(0,35):'');
@@ -605,8 +690,13 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
   function selectedItem(){const c=current();return {label:c.selected?'选中文字':'正文段落',file:c.file,line:c.entry.line,text:c.selected || c.entry.raw};}
   function controls(){
     const blocked=isBlockedLive();
-    el('ask-send').disabled=posting || !!running || blocked;
-    el('ask-stop').hidden=!running;el('pick-discussion').disabled=posting;
+    el('ask-send').disabled=posting || uploading || !!running || blocked;
+    const upBtn=el('chat-upload-btn');
+    if(upBtn){
+      upBtn.disabled=posting || uploading || !!running || !chosen;
+      upBtn.textContent=uploading?'上传中…':'＋文件';
+    }
+    el('ask-stop').hidden=!running;el('pick-discussion').disabled=posting || uploading;
     el('discussion-title').textContent=chosen?.title || '选择讨论对象';
     el('pick-discussion').textContent=chosen?'切换对话':'连接主机对话';
     el('ask-send').textContent=!chosen?'选择对话':liveTmux?'发到终端':'发送';
@@ -626,7 +716,8 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     }
     el('handoff-panel').hidden=true;
     hideFileRef();
-    if(!userToggledCompose)setComposeCollapsed(Boolean(blocked && !question.value.trim() && !materials.length));
+    renderAttachments();
+    if(!userToggledCompose)setComposeCollapsed(Boolean(blocked && !question.value.trim() && !materials.length && !attachments.length));
     else setComposeCollapsed(composeCollapsed);
   }
   function message(m,opts={}){
@@ -673,6 +764,41 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     if(m.truncated){
       const note=document.createElement('p');note.className='msg-truncated';note.textContent='此消息较长，已显示前 20,000 字。';
       wrap.append(note);
+    }
+    if(m.attachments?.length){
+      const box=document.createElement('div');
+      box.className='msg-attachments';
+      for(const att of m.attachments){
+        const isImg=att.kind==='image' || /\.(?:png|jpe?g|gif|webp|svg)$/i.test(att.name || att.path || '');
+        const btn=document.createElement('button');
+        btn.type='button';
+        btn.className=isImg?'msg-att-card is-image':'msg-att-card';
+        btn.onclick=()=>openAttachmentPreview(att);
+        if(isImg && chosen){
+          const img=document.createElement('img');
+          img.className='msg-att-preview';
+          img.loading=opts.eagerMedia?'eager':'lazy';
+          img.decoding='async';
+          img.alt=att.name || '图片';
+          img.src=mediaImageUrl(att.path,{page:1,scale:800});
+          img.onload=()=>{if(isNearBottom() || Date.now()<autoScrollUntil)chatScroll.scrollTop=chatScroll.scrollHeight;updateBottomButton();};
+          img.onerror=()=>img.remove();
+          btn.append(img);
+        }
+        const cap=document.createElement('span');
+        cap.className='msg-att-caption';
+        const badge=document.createElement('span');
+        badge.className='chat-att-badge';
+        badge.textContent=fileExtBadge(att.name,'file');
+        const name=document.createElement('span');
+        name.className='chat-att-name';name.textContent=att.name || att.path.split('/').pop();
+        const sizeText=typeof att.size==='number'?formatBytes(att.size):(att.sizeLabel || '');
+        cap.append(badge,name);
+        if(sizeText){const sz=document.createElement('span');sz.className='chat-att-size';sz.textContent=sizeText;cap.append(sz);}
+        btn.append(cap);
+        box.append(btn);
+      }
+      wrap.append(box);
     }
     if(m.materials?.length){
       const det=document.createElement('details'),summary=document.createElement('summary');summary.textContent='当时附带的 '+m.materials.length+' 条摘录';det.append(summary);
@@ -815,26 +941,30 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     pickerStatus('连接中…');const d=await api(base()+'/discussions',b);await use(d);
   }
   async function send(){
-    if(posting || running || isBlockedLive())return;
+    if(posting || uploading || running || isBlockedLive())return;
     if(!chosen){await pick();return;}
-    const prompt=question.value.trim();if(!prompt){question.focus();return;}
+    const rawPrompt=question.value.trim();
+    if(!rawPrompt && !attachments.length){question.focus();return;}
     if(materials.some(m=>!m.text.trim()))throw new Error('请移除空摘录。');
-    const n=epoch,p=projectId,id=crypto.randomUUID(),picked=materials.map(m=>({...m}));
+    const prompt=rawPrompt || '请查看我上传的文件。';
+    const n=epoch,p=projectId,id=crypto.randomUUID(),picked=materials.map(m=>({...m})),pickedAtts=attachments.map(a=>({...a}));
     const useWritable=Boolean(!liveTmux && chosen.agent!=='bridge' && writableMode);
     lastTurnWasMutating=Boolean(liveTmux || useWritable);
     stopLiveSync();
     posting=true;controls();status(liveTmux?'正在发送到 tmux 终端…':'发送中…');
     try{
       const d=chosen;
-      const body={id,discussion:d.id,prompt,materials:picked,writable:useWritable};
+      const body={id,discussion:d.id,prompt,materials:picked,attachments:pickedAtts,writable:useWritable};
       let createdTurn;
       try{createdTurn=await api(base(p)+'/turns',body);}catch(e){if(!(e instanceof TypeError))throw e;createdTurn=await api(base(p)+'/turns',body);}
       if(projectId===p){
-        if(question.value.trim()===prompt)question.value='';
-        materials=materials.filter(m=>!picked.some(x=>m.text===x.text && m.file===x.file && m.line===x.line));persist();renderMaterials();
+        if(question.value.trim()===rawPrompt)question.value='';
+        materials=materials.filter(m=>!picked.some(x=>m.text===x.text && m.file===x.file && m.line===x.line));
+        attachments=attachments.filter(a=>!pickedAtts.some(x=>a.path===x.path));
+        persist();renderMaterials();renderAttachments();
       }
       if(n!==epoch)return;
-      chosen=d;running=id;message({role:'user',text:prompt,materials:picked});updatePending(createdTurn?.progress || {startedAt:Date.now(),stage:liveTmux?'已发送到终端，等待回复…':'正在思考…',preview:''});chatScroll.scrollTop=chatScroll.scrollHeight;updateBottomButton();status(liveTmux?'已发送到终端（'+liveTmux.target+'），回复会自动同步回这里。':'正在回答，可返回阅读。');
+      chosen=d;running=id;message({role:'user',text:prompt,materials:picked,attachments:pickedAtts},{eagerMedia:true});updatePending(createdTurn?.progress || {startedAt:Date.now(),stage:liveTmux?'已发送到终端，等待回复…':'正在思考…',preview:''});chatScroll.scrollTop=chatScroll.scrollHeight;updateBottomButton();status(liveTmux?'已发送到终端（'+liveTmux.target+'），回复会自动同步回这里。':'正在回答，可返回阅读。');
       void watch(d.id,id,n).catch(e=>{if(n===epoch)status(e.message);});
     }finally{if(n===epoch){posting=false;controls();}}
   }
@@ -904,6 +1034,30 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
   el('add-neighbors').onclick=action(()=>add(neighbors()));el('add-evidence').onclick=action(()=>{const c=current();if(!c.evidence)throw new Error('这段没有可附带的引用材料。');add([{label:'引用材料',file:c.file,line:c.entry.line,text:c.evidence}]);});
   el('ask-send').onclick=action(send);el('ask-stop').onclick=action(()=>running && api(base()+'/turns/'+running+'/stop',{}));
   el('chat-refresh').onclick=action(()=>{if(!chosen)return;mediaVersion++;return history(++epoch,true,'preserve');});
+  el('chat-upload-btn').onclick=()=>{if(!chosen){void action(pick)();return;}el('chat-file-input').click();};
+  el('chat-file-input').onchange=action(async e=>{
+    const files=e.target.files;
+    try{await uploadFiles(files);}finally{e.target.value='';}
+  });
+  question.addEventListener('paste',e=>{
+    const files=Array.from(e.clipboardData?.files || []);
+    if(!files.length)return;
+    e.preventDefault();
+    void action(uploadFiles)(files);
+  });
+  compose.addEventListener('dragover',e=>{
+    if(e.dataTransfer?.types?.includes('Files')){e.preventDefault();compose.classList.add('is-dragover');}
+  });
+  compose.addEventListener('dragleave',e=>{
+    if(!compose.contains(e.relatedTarget))compose.classList.remove('is-dragover');
+  });
+  compose.addEventListener('drop',e=>{
+    compose.classList.remove('is-dragover');
+    const files=Array.from(e.dataTransfer?.files || []);
+    if(!files.length)return;
+    e.preventDefault();
+    void action(uploadFiles)(files);
+  });
   el('chat-writable').onclick=()=>{
     writableMode=!writableMode;
     localStorage.setItem('paper-mobile:chat-writable',writableMode?'1':'0');
@@ -914,7 +1068,7 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
   chatScroll.addEventListener('scroll',updateBottomButton,{passive:true});
   el('chat-bottom').onclick=()=>{chatScroll.scrollTo({top:chatScroll.scrollHeight,behavior:'smooth'});};
   el('terminal-handoff').onclick=handoff;el('copy-resume').onclick=action(()=>copy(el('resume-command').textContent));
-  el('copy-question').onclick=action(()=>copy([question.value.trim(),...materials.map(m=>m.file+' L'+m.line+'\n'+m.text)].filter(Boolean).join('\n\n')));
+  el('copy-question').onclick=action(()=>copy([question.value.trim(),...materials.map(m=>m.file+' L'+m.line+'\n'+m.text),...attachments.map(a=>a.name+': '+a.path)].filter(Boolean).join('\n\n')));
   el('file-ref-close').onclick=hideFileRef;
   el('file-ref-media').onclick=action(()=>activeFileRef && openMediaLightbox(activeFileRef));
   el('file-ref-preview').onclick=action(()=>{previewDirReturn=null;return loadFilePreview();});
@@ -988,5 +1142,5 @@ export function chatPanel({api,current,neighbors,locateFile,openFile,onLayoutCha
     await openFile(paperFile,line);
   });
   return {open,toggle,autoOpenDesktop,async openWithDraft(text){loadProject();question.value=text;persist();userToggledCompose=true;composeCollapsed=false;await open(false);setComposeCollapsed(false,true);question.focus();},addSelection(){add([selectedItem()]);notice('已加入本次对话的摘录。');},loadProject,
-    reset(){stopLiveSync();if(previewDialog.open)previewDialog.close();if(mediaDialog.open)mediaDialog.close();if(picker.open)picker.close();if(docked)unmountDocked(true);else if(dialog.open)dialog.close();clearPendingCard();hideFileRef();persist();epoch++;historyLimit=32;projectId='';chosen=null;live=false;liveTmux=null;materials=[];renderMaterials();}};
+    reset(){stopLiveSync();if(previewDialog.open)previewDialog.close();if(mediaDialog.open)mediaDialog.close();if(picker.open)picker.close();if(docked)unmountDocked(true);else if(dialog.open)dialog.close();clearPendingCard();hideFileRef();persist();epoch++;historyLimit=32;projectId='';chosen=null;live=false;liveTmux=null;materials=[];attachments=[];renderMaterials();renderAttachments();}};
 }

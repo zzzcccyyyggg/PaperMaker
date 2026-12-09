@@ -34,6 +34,28 @@ async function api(url,body,headers={},retry=true) {
   }
   return result;
 }
+async function upload(url,file,retry=true) {
+  const r=await fetch(url,{
+    method:'POST',
+    cache:'no-store',
+    headers:{
+      'Content-Type':'application/octet-stream',
+      'X-Papilot-Token':token,
+      'X-File-Name':encodeURIComponent(file.name || 'upload.bin'),
+      'X-File-Type':file.type || '',
+    },
+    body:file,
+  });
+  let result;
+  try { result=await r.json(); } catch { throw new Error('上传未返回有效响应。'); }
+  if (!r.ok) {
+    if(r.status===403 && retry && /expired/i.test(result.error||'')) {
+      token=(await api('/api/state')).csrf;return upload(url,file,false);
+    }
+    const error=new Error(result.error || '上传失败 ('+r.status+')');error.status=r.status;throw error;
+  }
+  return result;
+}
 function current() {
   const entry=currentEntry();
   if(!entry)throw new Error('请先打开一篇论文。');
@@ -57,7 +79,7 @@ async function jumpToPaperFile(rel, line) {
   await switchView('read');
   move(closestBlock(paper, { file: rel, line: line || 1, raw: '' }), true);
 }
-const chat=chatPanel({api,current,report,notice,neighbors:()=>{
+const chat=chatPanel({api,upload,current,report,notice,neighbors:()=>{
   const b=currentEntry();
   return [[paper.blocks[b.index-1],'上一段'],[paper.blocks[b.index+1],'下一段']].filter(([x])=>x).map(([x,label])=>({label,file:x.file,line:x.line,text:x.raw}));
 },locateFile:openPaperLocation,openFile:jumpToPaperFile,onLayoutChange:()=>{

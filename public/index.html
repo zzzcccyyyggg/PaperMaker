@@ -279,9 +279,12 @@
           <div class="button-group"><button type="button" class="button button-quiet" id="add-neighbors">加入相邻段落</button><button type="button" class="button button-quiet" id="add-evidence">加入引用材料</button><button type="button" class="button button-quiet" id="pick-more">回正文选取</button></div>
         </details>
         <div id="question-shortcuts" class="button-group" hidden><button type="button" id="ask-explain" class="button button-quiet">解释这句</button><button type="button" id="ask-origin" class="button button-quiet">问出处</button></div>
-        <label class="visually-hidden" for="question">给当前对话发消息</label><textarea id="question" rows="2" placeholder="想问出处、含义，或接着上次聊…" aria-label="给当前对话发消息"></textarea>
+        <div id="chat-attachments" class="chat-attachments" hidden aria-label="已上传待发送的文件"></div>
+        <input type="file" id="chat-file-input" multiple hidden>
+        <label class="visually-hidden" for="question">给当前对话发消息</label><textarea id="question" rows="2" placeholder="想问出处、含义，或拖入 / 粘贴图片、PDF、TXT…" aria-label="给当前对话发消息"></textarea>
         <p id="chat-status" class="status" role="status"></p>
         <div class="composer-actions"><button type="button" id="terminal-handoff" class="button button-quiet">主机终端</button><button id="chat-refresh" class="button button-quiet" type="button">刷新记录</button>
+          <button type="button" id="chat-upload-btn" class="button button-outline chat-mode-btn" title="上传图片、PDF、TXT 等文件（也支持直接粘贴截图或拖入）">＋文件</button>
           <span id="chat-tmux-badge" class="chat-tmux-badge" hidden>● tmux 同步</span>
           <button type="button" id="chat-writable" class="button button-outline chat-mode-btn" aria-pressed="false" title="开启后允许 AI 直接编辑文件、运行画图或编译脚本" hidden>只读讨论</button>
           <button type="button" id="compose-toggle" class="button button-quiet" aria-expanded="true">收起输入</button>
