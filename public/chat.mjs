@@ -126,18 +126,25 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     }
   }
   // Restore saved desktop chat dock width & wire draggable resizer
+  const maxDockWidth=()=>{
+    const outlineW=document.body.classList.contains('outline-collapsed')?0:(document.querySelector('.outline-panel')?.getBoundingClientRect().width || 0);
+    return Math.max(360,Math.round(window.innerWidth-outlineW-220));
+  };
+  const applyDockWidth=px=>{
+    const clamped=Math.max(300,Math.min(maxDockWidth(),Math.round(px)));
+    document.documentElement.style.setProperty('--chat-dock-width',clamped+'px');
+    return clamped;
+  };
   const savedDockWidth=Number(localStorage.getItem('paper-mobile:chat-width'));
-  if(savedDockWidth>=320 && savedDockWidth<=760){
-    document.documentElement.style.setProperty('--chat-dock-width',savedDockWidth+'px');
+  if(Number.isFinite(savedDockWidth) && savedDockWidth>=300){
+    applyDockWidth(savedDockWidth);
   }
+  window.addEventListener('resize',()=>{
+    const cur=Number(localStorage.getItem('paper-mobile:chat-width'));
+    if(docked && Number.isFinite(cur) && cur>=300)applyDockWidth(cur);
+  });
   if(resizer){
     let dragging=false;
-    const applyWidth=px=>{
-      const max=Math.min(760,Math.max(360,Math.round(window.innerWidth*0.58)));
-      const clamped=Math.max(320,Math.min(max,Math.round(px)));
-      document.documentElement.style.setProperty('--chat-dock-width',clamped+'px');
-      return clamped;
-    };
     resizer.addEventListener('pointerdown',e=>{
       if(!docked)return;
       dragging=true;
@@ -147,14 +154,14 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     });
     resizer.addEventListener('pointermove',e=>{
       if(!dragging)return;
-      applyWidth(window.innerWidth-e.clientX);
+      applyDockWidth(window.innerWidth-e.clientX);
     });
     const finishDrag=e=>{
       if(!dragging)return;
       dragging=false;
       resizer.classList.remove('is-dragging');
       document.body.classList.remove('is-resizing-chat');
-      const w=applyWidth(window.innerWidth-e.clientX);
+      const w=applyDockWidth(window.innerWidth-e.clientX);
       localStorage.setItem('paper-mobile:chat-width',String(w));
       onLayoutChange?.();
     };
