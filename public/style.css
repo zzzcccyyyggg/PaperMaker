@@ -1016,7 +1016,10 @@ body.nav-collapsed:has(.passage-actions:not([hidden])) .reading-column { padding
   border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
   border-radius: 999px; background: var(--tint); color: var(--accent);
   font: 600 .76rem/1.2 var(--ui); white-space: nowrap; max-width: 11rem;
-  overflow: hidden; text-overflow: ellipsis;
+  overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+.chat-tmux-badge:hover, .chat-tmux-badge:focus-visible, .chat-tmux-badge[aria-pressed="true"] {
+  background: var(--accent); border-color: var(--accent); color: var(--on-accent);
 }
 
 /* Chat file upload tray, drag-drop highlight & user message attachment cards */
@@ -1214,4 +1217,49 @@ body.nav-collapsed:has(.passage-actions:not([hidden])) .reading-column { padding
 @media (max-width: 48rem) {
   .chat-model-btn { max-width: 9.5rem; }
   .cli-output { font-size: .74rem; padding: .48rem .56rem; }
+}
+
+/* Live tmux busy banner, reconnect actions & inline terminal screen peek */
+.chat-mini-btn {
+  min-height: 1.85rem; padding: .16rem .56rem; font-size: .76rem; white-space: nowrap;
+}
+.msg-status-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .38rem; margin-top: .55rem;
+}
+.chat-tmux-busy:not([hidden]) {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .45rem .6rem;
+  padding: .42rem .6rem; margin-bottom: .15rem;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+  border-radius: .52rem; background: var(--tint); color: var(--ink);
+  font: 500 .8rem/1.3 var(--ui);
+}
+.chat-tmux-busy-info {
+  display: inline-flex; align-items: center; gap: .42rem; min-width: 0; flex: 1 1 12rem;
+}
+.chat-tmux-busy-info span:last-child {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.chat-tmux-busy-actions {
+  display: inline-flex; align-items: center; gap: .32rem; flex: none;
+}
+.chat-tmux-peek:not([hidden]) {
+  display: grid; gap: .32rem;
+  padding: .45rem .58rem; margin-bottom: .18rem;
+  border: 1px solid var(--line); border-radius: .55rem;
+  background: var(--canvas);
+}
+.chat-tmux-peek-head {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .35rem;
+  font: 600 .78rem/1.25 var(--ui); color: var(--ink);
+}
+.chat-tmux-peek-actions {
+  display: inline-flex; align-items: center; gap: .28rem; flex-wrap: wrap;
+}
+.chat-tmux-peek-pre {
+  margin: 0; padding: .5rem .62rem;
+  max-height: 14rem; overflow: auto; overscroll-behavior: contain;
+  border: 1px solid var(--line); border-radius: .42rem;
+  background: var(--surface); color: var(--ink);
+  font: 420 .74rem/1.42 var(--mono);
+  white-space: pre-wrap; word-break: break-word;
 }

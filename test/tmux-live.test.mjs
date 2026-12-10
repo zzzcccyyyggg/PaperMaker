@@ -15,9 +15,12 @@ import { registerReading } from '../lib/reading-jobs.mjs';
 import {
   buildDescendantMap,
   collectDescendants,
+  detectLiveTmuxBusy,
   formatLivePrompt,
+  inspectTmuxPaneStatus,
   parseAgyTranscriptDelta,
   readAppendedUtf8,
+  runLiveTmuxTurn,
   sendToTmuxPane,
 } from '../lib/tmux-live.mjs';
 
@@ -160,4 +163,177 @@ test('sendToTmuxPane delivers UTF-8 multi-line text cleanly into a real tmux pan
   const captured = await fs.readFile(out, 'utf8');
   assert.ok(captured.includes('第一行：把 \\ref{fig:rfcomm} 改清晰'), 'first line delivered');
   assert.ok(captured.includes('第二行：保留英文术语'), 'second line delivered');
+});
+
+test('runLiveTmuxTurn uses activity-based watchdog, supports resumeOnly reconnect, and detects live busy state', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-watch-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const cid = randomUUID();
+  const logs = path.join(dir, 'brain', cid, '.system_generated', 'logs');
+  await fs.mkdir(logs, { recursive: true });
+  const trFile = path.join(logs, 'transcript_full.jsonl');
+  await fs.writeFile(trFile, '');
+
+  const fakePane = { socketName: 'default', socketPath: '/tmp/fake', session: 'paper', paneId: '%1', target: 'paper:0.0' };
+
+  // 1. Pane status detection for AGY live thinking vs idle
+  const busyPane = inspectTmuxPaneStatus('> 问题\n▸ Thought for 33s, 2.7k tokens\n──────────\n>\n──────────\n? for shortcuts   auto · Gemini 4 Neon', 'agy');
+  assert.equal(busyPane.busy, true);
+  assert.match(busyPane.stage, /Thought for 33s/);
+  const idlePane = inspectTmuxPaneStatus('已完成修改。\n──────────\n>\n──────────\n? for shortcuts   auto · Gemini 4 Neon', 'agy');
+  assert.equal(idlePane.busy, false);
+
+  // 2. Activity watchdog stays alive past idleTimeoutMs when tool events keep arriving
+  const stages = [];
+  let sentCount = 0;
+  const controller = new AbortController();
+  const promise = runLiveTmuxTurn({
+    agent: 'agy',
+    thread: cid,
+    pane: fakePane,
+    prompt: '长任务',
+    materials: [],
+    signal: controller.signal,
+    agyDataDir: dir,
+    idleTimeoutMs: 140,
+    maxTimeoutMs: 2000,
+    pollMs: 25,
+    paneHeartbeatMs: 40,
+    onProgress: p => stages.push(p.stage),
+    captureFn: async () => '──────────\n>\n',
+    sendFn: async () => { sentCount++; },
+    interruptFn: async () => {},
+  });
+
+  await new Promise(r => setTimeout(r, 40));
+  await fs.appendFile(trFile, JSON.stringify({ source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '<USER_REQUEST>长任务</USER_REQUEST>' }) + '\n');
+  await new Promise(r => setTimeout(r, 75));
+  await fs.appendFile(trFile, JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', tool_calls: [{ name: 'run_command' }], content: '' }) + '\n');
+  await new Promise(r => setTimeout(r, 75));
+  // Already past 190ms > idleTimeoutMs(140ms), but still active!
+  const midBusy = await detectLiveTmuxBusy({ agent: 'agy', thread: cid, pane: fakePane, agyDataDir: dir, paneTail: '' });
+  assert.equal(midBusy.busy, true);
+  assert.match(midBusy.stage, /run_command/);
+  await fs.appendFile(trFile, JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', content: '全部改好了！' }) + '\n');
+
+  const answer = await promise;
+  assert.equal(answer, '全部改好了！');
+  assert.equal(sentCount, 1);
+  assert.ok(stages.some(s => /run_command/.test(s)));
+
+  // 3. After completion, detectLiveTmuxBusy reports idle, and resumeOnly with matching expectedPrompt returns immediately without sending
+  const afterBusy = await detectLiveTmuxBusy({ agent: 'agy', thread: cid, pane: fakePane, agyDataDir: dir, paneTail: '' });
+  assert.equal(afterBusy.busy, false);
+
+  const immediate = await runLiveTmuxTurn({
+    agent: 'agy',
+    thread: cid,
+    pane: fakePane,
+    prompt: '',
+    resumeOnly: true,
+    expectedPrompt: '长任务',
+    signal: new AbortController().signal,
+    agyDataDir: dir,
+    captureFn: async () => '',
+    sendFn: async () => { throw new Error('must not send in resumeOnly'); },
+    interruptFn: async () => {},
+  });
+  assert.equal(immediate, '全部改好了！');
+
+  // 4. Silence longer than idleTimeoutMs fails with actionable reconnect message
+  await assert.rejects(
+    () => runLiveTmuxTurn({
+      agent: 'agy',
+      thread: cid,
+      pane: fakePane,
+      prompt: '静默任务',
+      signal: new AbortController().signal,
+      agyDataDir: dir,
+      idleTimeoutMs: 70,
+      maxTimeoutMs: 500,
+      pollMs: 20,
+      paneHeartbeatMs: 30,
+      captureFn: async () => 'static pane',
+      sendFn: async () => {},
+      interruptFn: async () => {},
+    }),
+    /已暂停自动跟踪.*重新连接跟踪/,
+  );
+});
+
+test('PaperMaker reconnect endpoint re-attaches without re-sending and suppresses stale timeout bubbles once answered', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pm-recon-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const root = path.join(dir, 'paper');
+  await fs.mkdir(root, { recursive: true });
+  const liveId = randomUUID();
+  const db = new DatabaseSync(path.join(dir, 'conversation_summaries.db'));
+  db.exec('CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY,workspace_uris TEXT,last_modified_time TEXT,title TEXT,preview TEXT)');
+  db.prepare('INSERT INTO conversation_summaries VALUES(?,?,?,?,?)').run(liveId, JSON.stringify([pathToFileURL(root).href]), '2026-12-07 10:01:00+00:00', 'Reconnect', 'Preview');
+  db.close();
+  const logs = path.join(dir, 'brain', liveId, '.system_generated', 'logs');
+  await fs.mkdir(logs, { recursive: true });
+  const trFile = path.join(logs, 'transcript_full.jsonl');
+  await fs.writeFile(trFile,
+    JSON.stringify({ source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content: '<USER_REQUEST>开始写引言</USER_REQUEST>' }) + '\n' +
+    JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', tool_calls: [{ name: 'edit_file' }], content: '' }) + '\n');
+
+  const fakePane = { socketName: 'default', socketPath: '/tmp/fake', session: 'paper', paneId: '%1', target: 'paper:0.0' };
+  let callMode = 'timeout';
+  let interrupted = 0;
+  const seenCalls = [];
+  const mockTmux = {
+    findLiveTmuxPane: async ({ agent, thread }) => (agent === 'agy' && thread.toLowerCase() === liveId.toLowerCase() ? fakePane : null),
+    captureTmuxPane: async () => '> 开始写引言\n▸ Thought for 18s\n──────────\n>\n',
+    detectLiveTmuxBusy: async opts => detectLiveTmuxBusy({ ...opts, agyDataDir: dir }),
+    interruptTmuxPane: async () => { interrupted++; },
+    runLiveTmuxTurn: async opts => {
+      seenCalls.push({ resumeOnly: Boolean(opts.resumeOnly), expectedPrompt: opts.expectedPrompt || '' });
+      if (callMode === 'timeout') {
+        throw new Error('终端已持续 25 分钟无新输出，已暂停自动跟踪；可点「重新连接跟踪」。');
+      }
+      await fs.appendFile(trFile, JSON.stringify({ source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', content: '引言已完成！' }) + '\n');
+      return '引言已完成！';
+    },
+  };
+
+  const app = Fastify();
+  const agy = new Agy({ bin: '/bin/false', dataDir: dir });
+  const stop = registerReading(app, { project: id => ({ id, path: root }) }, dir, new Assistants(agy), undefined, mockTmux);
+  t.after(async () => { await stop(); await app.close(); });
+  const api = (suffix, body) => app.inject({ url: '/api/mobile/projects/p' + suffix, method: body !== undefined ? 'POST' : 'GET', payload: body });
+
+  const disc = (await api('/discussions', { id: randomUUID(), agent: 'agy', title: 'ReconnectTest', thread: liveId })).json();
+  const turnId = randomUUID();
+  assert.equal((await api('/turns', { id: turnId, discussion: disc.id, prompt: '开始写引言', materials: [] })).statusCode, 200);
+  await new Promise(r => setTimeout(r, 40));
+
+  // Timed out -> status bubble has canReconnect: true, and tmuxBusy is detected
+  const afterTimeout = (await api(`/discussions/${disc.id}/messages`)).json();
+  assert.equal(afterTimeout.tmuxBusy?.busy, true);
+  const statusMsg = afterTimeout.messages.find(m => m.role === 'status');
+  assert.ok(statusMsg, 'timeout status should be visible while unanswered');
+  assert.equal(statusMsg.canReconnect, true);
+
+  // Live screen & interrupt endpoints work
+  const scr = (await api(`/discussions/${disc.id}/tmux-screen`)).json();
+  assert.equal(scr.alive, true);
+  assert.match(scr.screen, /Thought for 18s/);
+  assert.equal((await api(`/discussions/${disc.id}/tmux-interrupt`, {})).statusCode, 200);
+  assert.equal(interrupted, 1);
+
+  // Now click reconnect -> reuses turn, runs with resumeOnly: true, completes and hides status bubble
+  callMode = 'complete';
+  const recon = (await api(`/discussions/${disc.id}/reconnect`, {})).json();
+  assert.equal(recon.id, turnId);
+  assert.equal(recon.reattached, true);
+  await new Promise(r => setTimeout(r, 50));
+
+  assert.equal(seenCalls.at(-1).resumeOnly, true);
+  assert.equal(seenCalls.at(-1).expectedPrompt, '开始写引言');
+
+  const afterDone = (await api(`/discussions/${disc.id}/messages`)).json();
+  assert.equal(afterDone.messages.some(m => m.role === 'status'), false, 'stale timeout status should disappear once answered');
+  assert.equal(afterDone.messages.at(-1).role, 'assistant');
+  assert.equal(afterDone.messages.at(-1).text, '引言已完成！');
 });

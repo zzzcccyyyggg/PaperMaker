@@ -265,6 +265,28 @@
         <button type="button" id="chat-bottom" class="chat-bottom" hidden aria-label="回到底部">↓ 到底部</button>
       </div>
       <div id="discussion-compose" class="discussion-compose">
+        <div id="chat-tmux-busy" class="chat-tmux-busy" hidden>
+          <div class="chat-tmux-busy-info">
+            <span class="chat-tab-dot is-running" aria-hidden="true"></span>
+            <span id="chat-tmux-busy-text">后台终端正在处理中…</span>
+          </div>
+          <div class="chat-tmux-busy-actions">
+            <button type="button" id="chat-tmux-reconnect" class="button button-primary chat-mini-btn">重新连接跟踪</button>
+            <button type="button" id="chat-tmux-peek-open" class="button button-outline chat-mini-btn">查看终端</button>
+          </div>
+        </div>
+        <div id="chat-tmux-peek" class="chat-tmux-peek" hidden aria-label="后台终端实时画面">
+          <div class="chat-tmux-peek-head">
+            <strong id="chat-tmux-peek-title">终端实时画面</strong>
+            <div class="chat-tmux-peek-actions">
+              <button type="button" id="chat-tmux-peek-reconnect" class="button button-primary chat-mini-btn">重连跟踪</button>
+              <button type="button" id="chat-tmux-peek-refresh" class="button button-outline chat-mini-btn">刷新</button>
+              <button type="button" id="chat-tmux-peek-esc" class="button button-outline chat-mini-btn" title="向后台终端发送 Esc 键">发 Esc</button>
+              <button type="button" id="chat-tmux-peek-close" class="button button-quiet chat-mini-btn">收起</button>
+            </div>
+          </div>
+          <pre id="chat-tmux-peek-pre" class="chat-tmux-peek-pre"></pre>
+        </div>
         <div id="file-ref-bar" class="file-ref-bar" hidden>
           <code id="file-ref-path"></code>
           <div class="file-ref-actions">
@@ -287,7 +309,7 @@
         <p id="chat-status" class="status" role="status"></p>
         <div class="composer-actions"><button type="button" id="terminal-handoff" class="button button-quiet">主机终端</button><button id="chat-refresh" class="button button-quiet" type="button">刷新记录</button>
           <button type="button" id="chat-upload-btn" class="button button-outline chat-mode-btn" title="上传图片、PDF、TXT 等文件（也支持直接粘贴截图或拖入）">＋文件</button>
-          <span id="chat-tmux-badge" class="chat-tmux-badge" hidden>● tmux 同步</span>
+          <button type="button" id="chat-tmux-badge" class="chat-tmux-badge" aria-pressed="false" hidden>● tmux 同步</button>
           <button type="button" id="chat-model" class="button button-outline chat-mode-btn chat-model-btn" title="点此在对话中展开 /model 列表（或直接输入 /model、/usage 等 CLI 命令）" hidden>模型 · 默认</button>
           <button type="button" id="chat-writable" class="button button-outline chat-mode-btn" aria-pressed="false" title="开启后允许 AI 直接编辑文件、运行画图或编译脚本" hidden>只读讨论</button>
           <button type="button" id="compose-toggle" class="button button-quiet" aria-expanded="true">收起输入</button>

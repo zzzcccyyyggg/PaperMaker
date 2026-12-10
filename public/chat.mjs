@@ -30,10 +30,10 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
   const picker=el('discussion-picker'), slashMenu=el('chat-slash-menu'), previewDialog=el('file-preview-dialog'), mediaDialog=el('media-preview-dialog'), question=el('question'), compose=el('discussion-compose'), chatScroll=el('chat-scroll');
   const desktopQuery=window.matchMedia('(min-width: 66rem)');
   let sshUrl=null,terminalTarget=null,activeWorkspace=null,activeFileRef=null,previewState=null,previewEpoch=0,previewDirReturn=null,mediaState=null,mediaEpoch=0,mediaVersion=0,autoScrollUntil=0,docked=false;
-  let projectId='',chosen=null,choices=[],materials=[],attachments=[],epoch=0,running=null,live=false,liveTmux=null,liveModel=null,posting=false,uploading=false;
+  let projectId='',chosen=null,choices=[],materials=[],attachments=[],epoch=0,running=null,live=false,liveTmux=null,liveModel=null,tmuxBusy=null,posting=false,uploading=false;
   let composeCollapsed=false,userToggledCompose=false,historyLimit=32,pendingStartedAt=0,pendingTimer=null,lastPendingPreview='';
   let writableMode=localStorage.getItem('paper-mobile:chat-writable')==='1';
-  let liveSyncTimer=null, bgStatusTimer=null, lastHistoryKey='', lastTurnWasMutating=false;
+  let liveSyncTimer=null, bgStatusTimer=null, tmuxPeekTimer=null, tmuxPeekOpen=false, lastHistoryKey='', lastTurnWasMutating=false;
   const backgroundRunning=new Set(), unreadTabs=new Set(), modelCatalogMap=new Map();
   let slashItems=[], slashIndex=0, modelLoading=false;
   const isOpen=()=>docked || dialog.open;
@@ -71,7 +71,70 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
   }
   function historySignature(r){
     const last=r.messages?.at(-1);
-    return JSON.stringify([r.live,r.liveTmux?.target||null,r.running||null,r.messages?.length||0,last?.role||'',last?.text?.length||0,last?.text?.slice(-80)||'']);
+    return JSON.stringify([r.live,r.liveTmux?.target||null,r.running||null,Boolean(r.tmuxBusy?.busy),r.tmuxBusy?.stage||'',r.messages?.length||0,last?.role||'',last?.text?.length||0,last?.text?.slice(-80)||'',Boolean(last?.canReconnect)]);
+  }
+  function stopTmuxPeek(hideBox=true){
+    clearInterval(tmuxPeekTimer);tmuxPeekTimer=null;
+    if(hideBox){
+      tmuxPeekOpen=false;
+      const box=el('chat-tmux-peek');if(box)box.hidden=true;
+      const badge=el('chat-tmux-badge');if(badge)badge.setAttribute('aria-pressed','false');
+    }
+  }
+  async function refreshTmuxPeek(forceBottom=false){
+    if(!chosen || !liveTmux)return;
+    const pre=el('chat-tmux-peek-pre'), title=el('chat-tmux-peek-title');
+    if(!pre)return;
+    const nearBottom=forceBottom || (pre.scrollHeight-pre.scrollTop-pre.clientHeight<40);
+    const snapId=chosen.id, snapEpoch=epoch;
+    const res=await api(url(chosen)+'/tmux-screen');
+    if(snapEpoch!==epoch || chosen?.id!==snapId)return;
+    if(!res.alive){
+      if(title)title.textContent='终端已断开';
+      pre.textContent='未检测到运行中的 tmux 终端。';
+      return;
+    }
+    if(title)title.textContent='终端实时画面 · '+res.target+(res.busy?' · 运行中':'');
+    pre.textContent=res.screen || '（终端画面为空）';
+    if(nearBottom)pre.scrollTop=pre.scrollHeight;
+  }
+  async function openTmuxPeek(){
+    if(!chosen || !liveTmux)return;
+    const box=el('chat-tmux-peek'), badge=el('chat-tmux-badge'), pre=el('chat-tmux-peek-pre');
+    if(!box)return;
+    tmuxPeekOpen=true;
+    box.hidden=false;
+    if(badge)badge.setAttribute('aria-pressed','true');
+    if(pre && !pre.textContent)pre.textContent='正在读取后台终端画面…';
+    controls();
+    await refreshTmuxPeek(true).catch(e=>{if(pre)pre.textContent='读取失败：'+(e.message || e);});
+    clearInterval(tmuxPeekTimer);
+    const snapId=chosen.id, snapEpoch=epoch;
+    tmuxPeekTimer=setInterval(()=>{
+      if(!tmuxPeekOpen || snapEpoch!==epoch || chosen?.id!==snapId || !isOpen() || document.visibilityState==='hidden')return;
+      void refreshTmuxPeek(false).catch(()=>{});
+    },2500);
+  }
+  function toggleTmuxPeek(){
+    if(tmuxPeekOpen)stopTmuxPeek(true);
+    else void openTmuxPeek();
+  }
+  async function reconnectTmux(){
+    if(posting || uploading || running || !chosen || !liveTmux)return;
+    const n=epoch, d=chosen;
+    stopLiveSync();
+    posting=true;controls();status('正在重新连接终端（'+liveTmux.target+'）…');
+    try{
+      const turn=await api(url(d)+'/reconnect',{});
+      if(n!==epoch || chosen?.id!==d.id)return;
+      running=turn.id;tmuxBusy=null;lastTurnWasMutating=true;
+      const entry=choices.find(c=>c.id===d.id);if(entry)entry.running=true;
+      controls();
+      updatePending(turn.progress || {startedAt:turn.created || Date.now(),stage:'已重新连接终端（'+liveTmux.target+'），继续等待回复…',preview:''});
+      chatScroll.scrollTop=chatScroll.scrollHeight;updateBottomButton();
+      status('已重新连接终端（'+liveTmux.target+'），回复完成后会自动同步回这里。');
+      void watch(d.id,turn.id,n).catch(e=>{if(n===epoch)status(e.message);});
+    }finally{if(n===epoch){posting=false;controls();}}
   }
   function scheduleLiveSync(){
     stopLiveSync();
@@ -95,7 +158,7 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     if(navChatBtn)navChatBtn.setAttribute('aria-pressed',String(docked));
   }
   function onPanelClosed(){
-    epoch++;posting=false;running=null;liveTmux=null;stopLiveSync();stopBgStatusSync();clearPendingCard();hideFileRef();persist();
+    epoch++;posting=false;running=null;liveTmux=null;tmuxBusy=null;stopLiveSync();stopBgStatusSync();stopTmuxPeek(true);clearPendingCard();hideFileRef();persist();
   }
   function mountDocked(){
     if(docked)return;
@@ -670,7 +733,7 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
   function loadProject(){
     const id=current().projectId;
     if(projectId===id)return;
-    projectId=id;chosen=null;choices=[];activeWorkspace=null;liveModel=null;backgroundRunning.clear();unreadTabs.clear();stopBgStatusSync();hideSlashMenu();host.reset();
+    projectId=id;chosen=null;choices=[];activeWorkspace=null;liveModel=null;tmuxBusy=null;backgroundRunning.clear();unreadTabs.clear();stopBgStatusSync();stopTmuxPeek(true);hideSlashMenu();host.reset();
     loadComposerDraft(null);
     renderTabs();
   }
@@ -835,8 +898,22 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
       tBadge.hidden=!liveTmux;
       if(liveTmux){
         tBadge.textContent='● tmux · '+liveTmux.session;
-        tBadge.title='已联动运行中的终端 '+liveTmux.target+'（'+liveTmux.socketName+'），可直接发消息并自动同步回复';
+        tBadge.setAttribute('aria-pressed',String(tmuxPeekOpen));
+        tBadge.title='已联动运行中的终端 '+liveTmux.target+'（'+liveTmux.socketName+'），点击查看或收起终端实时画面';
+      }else if(tmuxPeekOpen){
+        stopTmuxPeek(true);
       }
+    }
+    const busyBar=el('chat-tmux-busy'), busyText=el('chat-tmux-busy-text');
+    if(busyBar){
+      const showBusy=Boolean(liveTmux && !running && tmuxBusy?.busy);
+      busyBar.hidden=!showBusy;
+      if(showBusy && busyText)busyText.textContent=tmuxBusy.stage || '后台终端正在处理中…';
+    }
+    const peekReconnect=el('chat-tmux-peek-reconnect');
+    if(peekReconnect){
+      peekReconnect.hidden=!liveTmux || Boolean(running);
+      peekReconnect.disabled=posting || uploading;
     }
     el('handoff-panel').hidden=true;
     hideFileRef();
@@ -872,6 +949,20 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
       const body=document.createElement('div');body.className=m.role==='user'?'msg-user':'msg-status';body.dir='auto';
       body.textContent=m.text;
       wrap.append(body);
+      if(m.role==='status' && m.canReconnect && liveTmux && !running){
+        const actions=document.createElement('div');actions.className='msg-status-actions';
+        const recon=document.createElement('button');
+        recon.type='button';recon.className='button button-primary chat-mini-btn';recon.textContent='重新连接跟踪';
+        recon.onclick=action(reconnectTmux);
+        const peek=document.createElement('button');
+        peek.type='button';peek.className='button button-outline chat-mini-btn';peek.textContent='查看终端画面';
+        peek.onclick=()=>void openTmuxPeek();
+        const ref=document.createElement('button');
+        ref.type='button';ref.className='button button-quiet chat-mini-btn';ref.textContent='刷新记录';
+        ref.onclick=action(()=>{if(!chosen)return;mediaVersion++;return history(++epoch,true,'preserve');});
+        actions.append(recon,peek,ref);
+        wrap.append(actions);
+      }
       if(m.role==='user' && (m.text.length>420 || m.text.split('\n').length>8)){
         body.classList.add('is-collapsed');
         const toggle=document.createElement('button');
@@ -933,7 +1024,7 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
   }
   function applyHistoryResponse(r,n,follow,scrollMode){
     const wasAtBottom=isNearBottom(), prevTop=chatScroll.scrollTop, prevHeight=chatScroll.scrollHeight;
-    chosen=r.discussion;live=r.live;liveTmux=r.liveTmux || null;liveModel=r.liveModel || null;terminalTarget=r.terminal;activeWorkspace=r.activeWorkspace;running=r.running;
+    chosen=r.discussion;live=r.live;liveTmux=r.liveTmux || null;liveModel=r.liveModel || null;tmuxBusy=r.tmuxBusy || null;terminalTarget=r.terminal;activeWorkspace=r.activeWorkspace;running=r.running;
     lastHistoryKey=historySignature(r);
     clearPendingCard();controls();el('messages').replaceChildren();
     if(r.hasMore && historyLimit<256){
@@ -1018,7 +1109,7 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     }
     const n=++epoch;el('materials').open=false;
     userToggledCompose=Boolean(attach || draftText);if(userToggledCompose)composeCollapsed=false;
-    running=null;live=false;liveTmux=null;liveModel=null;terminalTarget=null;activeWorkspace=null;stopLiveSync();hideSlashMenu();posting=true;controls();el('messages').replaceChildren();updateBottomButton();status('读取对话…');
+    running=null;live=false;liveTmux=null;liveModel=null;tmuxBusy=null;terminalTarget=null;activeWorkspace=null;stopLiveSync();stopTmuxPeek(true);hideSlashMenu();posting=true;controls();el('messages').replaceChildren();updateBottomButton();status('读取对话…');
     try{
       if(!await menu(n))return;
       if(pendingAttach)add([pendingAttach]);
@@ -1050,7 +1141,7 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     const n=++epoch;chosen=row;unreadTabs.delete(row.id);backgroundRunning.delete(row.id);
     if(!choices.some(c=>c.id===row.id))choices=[row,...choices];
     loadComposerDraft(row.id);
-    historyLimit=32;userToggledCompose=false;running=null;live=false;liveTmux=null;liveModel=null;terminalTarget=null;activeWorkspace=null;stopLiveSync();hideSlashMenu();clearPendingCard();posting=true;controls();scheduleBgStatusSync();
+    historyLimit=32;userToggledCompose=false;running=null;live=false;liveTmux=null;liveModel=null;tmuxBusy=null;terminalTarget=null;activeWorkspace=null;stopLiveSync();stopTmuxPeek(true);hideSlashMenu();clearPendingCard();posting=true;controls();scheduleBgStatusSync();
     if(picker.open)picker.close();el('messages').replaceChildren();updateBottomButton();status('读取原会话…');
     try{await api(url(row)+'/settings',{select:true});if(n===epoch)await history(n);}
     finally{if(n===epoch){posting=false;controls();}}
@@ -1460,6 +1551,19 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
   el('add-neighbors').onclick=action(()=>add(neighbors()));el('add-evidence').onclick=action(()=>{const c=current();if(!c.evidence)throw new Error('这段没有可附带的引用材料。');add([{label:'引用材料',file:c.file,line:c.entry.line,text:c.evidence}]);});
   el('ask-send').onclick=action(send);el('ask-stop').onclick=action(()=>running && api(base()+'/turns/'+running+'/stop',{}));
   el('chat-refresh').onclick=action(()=>{if(!chosen)return;mediaVersion++;return history(++epoch,true,'preserve');});
+  el('chat-tmux-badge').onclick=toggleTmuxPeek;
+  el('chat-tmux-reconnect').onclick=action(reconnectTmux);
+  el('chat-tmux-peek-open').onclick=()=>void openTmuxPeek();
+  el('chat-tmux-peek-reconnect').onclick=action(reconnectTmux);
+  el('chat-tmux-peek-refresh').onclick=action(()=>refreshTmuxPeek(true));
+  el('chat-tmux-peek-esc').onclick=action(async()=>{
+    if(!chosen || !liveTmux)return;
+    await api(url()+'/tmux-interrupt',{});
+    status('已向终端（'+liveTmux.target+'）发送 Esc。');
+    await wait(350);
+    if(tmuxPeekOpen)await refreshTmuxPeek(true);
+  });
+  el('chat-tmux-peek-close').onclick=()=>stopTmuxPeek(true);
   el('chat-upload-btn').onclick=()=>{if(!chosen){void action(pick)();return;}el('chat-file-input').click();};
   el('chat-file-input').onchange=action(async e=>{
     const files=e.target.files;
@@ -1572,5 +1676,5 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
     await openFile(paperFile,line);
   });
   return {open,toggle,autoOpenDesktop,async openWithDraft(text){loadProject();userToggledCompose=true;composeCollapsed=false;await open(false,{draftText:text});setComposeCollapsed(false,true);question.focus();},addSelection(){add([selectedItem()]);notice('已加入本次对话的摘录。');},loadProject,
-    reset(){stopLiveSync();stopBgStatusSync();backgroundRunning.clear();unreadTabs.clear();hideSlashMenu();if(previewDialog.open)previewDialog.close();if(mediaDialog.open)mediaDialog.close();if(picker.open)picker.close();if(docked)unmountDocked(true);else if(dialog.open)dialog.close();clearPendingCard();hideFileRef();persist();epoch++;historyLimit=32;projectId='';chosen=null;choices=[];live=false;liveTmux=null;liveModel=null;materials=[];attachments=[];renderMaterials();renderAttachments();renderTabs();}};
+    reset(){stopLiveSync();stopBgStatusSync();stopTmuxPeek(true);backgroundRunning.clear();unreadTabs.clear();hideSlashMenu();if(previewDialog.open)previewDialog.close();if(mediaDialog.open)mediaDialog.close();if(picker.open)picker.close();if(docked)unmountDocked(true);else if(dialog.open)dialog.close();clearPendingCard();hideFileRef();persist();epoch++;historyLimit=32;projectId='';chosen=null;choices=[];live=false;liveTmux=null;liveModel=null;tmuxBusy=null;materials=[];attachments=[];renderMaterials();renderAttachments();renderTabs();}};
 }
