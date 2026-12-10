@@ -1551,19 +1551,20 @@ export function chatPanel({api,upload,current,neighbors,locateFile,openFile,onLa
   el('add-neighbors').onclick=action(()=>add(neighbors()));el('add-evidence').onclick=action(()=>{const c=current();if(!c.evidence)throw new Error('这段没有可附带的引用材料。');add([{label:'引用材料',file:c.file,line:c.entry.line,text:c.evidence}]);});
   el('ask-send').onclick=action(send);el('ask-stop').onclick=action(()=>running && api(base()+'/turns/'+running+'/stop',{}));
   el('chat-refresh').onclick=action(()=>{if(!chosen)return;mediaVersion++;return history(++epoch,true,'preserve');});
-  el('chat-tmux-badge').onclick=toggleTmuxPeek;
-  el('chat-tmux-reconnect').onclick=action(reconnectTmux);
-  el('chat-tmux-peek-open').onclick=()=>void openTmuxPeek();
-  el('chat-tmux-peek-reconnect').onclick=action(reconnectTmux);
-  el('chat-tmux-peek-refresh').onclick=action(()=>refreshTmuxPeek(true));
-  el('chat-tmux-peek-esc').onclick=action(async()=>{
+  const bindClick=(id,fn)=>{const node=el(id);if(node)node.onclick=fn;};
+  bindClick('chat-tmux-badge',toggleTmuxPeek);
+  bindClick('chat-tmux-reconnect',action(reconnectTmux));
+  bindClick('chat-tmux-peek-open',()=>void openTmuxPeek());
+  bindClick('chat-tmux-peek-reconnect',action(reconnectTmux));
+  bindClick('chat-tmux-peek-refresh',action(()=>refreshTmuxPeek(true)));
+  bindClick('chat-tmux-peek-esc',action(async()=>{
     if(!chosen || !liveTmux)return;
     await api(url()+'/tmux-interrupt',{});
     status('已向终端（'+liveTmux.target+'）发送 Esc。');
     await wait(350);
     if(tmuxPeekOpen)await refreshTmuxPeek(true);
-  });
-  el('chat-tmux-peek-close').onclick=()=>stopTmuxPeek(true);
+  }));
+  bindClick('chat-tmux-peek-close',()=>stopTmuxPeek(true));
   el('chat-upload-btn').onclick=()=>{if(!chosen){void action(pick)();return;}el('chat-file-input').click();};
   el('chat-file-input').onchange=action(async e=>{
     const files=e.target.files;
