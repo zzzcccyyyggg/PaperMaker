@@ -1,5 +1,5 @@
 import { hostPicker, workspaceLocation } from './host-picker.mjs';
-import { isPreviewableMediaPath, renderMarkdown, shortenFilePath } from './chat-markdown.mjs';
+import { isPreviewableMediaPath, renderMarkdown, shortenFilePath } from './chat-markdown.mjs?v=3';
 
 const el = id => document.getElementById(id);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));

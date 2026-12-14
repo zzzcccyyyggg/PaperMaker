@@ -336,4 +336,23 @@ test('PaperMaker reconnect endpoint re-attaches without re-sending and suppresse
   assert.equal(afterDone.messages.some(m => m.role === 'status'), false, 'stale timeout status should disappear once answered');
   assert.equal(afterDone.messages.at(-1).role, 'assistant');
   assert.equal(afterDone.messages.at(-1).text, '引言已完成！');
+
+  // AGY conversation scratch/artifact files under brain/<thread> are previewable online, while secrets outside/inside remain blocked
+  const scratchDir = path.join(dir, 'brain', liveId, 'scratch', 'ds-task-0004');
+  await fs.mkdir(scratchDir, { recursive: true });
+  const cotFile = path.join(scratchDir, 'cot-trace.md');
+  await fs.writeFile(cotFile, '# Raw CoT Trace\n\nLine 2\n');
+  await fs.writeFile(path.join(scratchDir, '.env'), 'SECRET=1\n');
+  await fs.writeFile(path.join(dir, 'oauth_creds.json'), '{"token":"secret"}\n');
+
+  const okCot = await api(`/discussions/${disc.id}/file-preview?path=${encodeURIComponent(cotFile)}`);
+  assert.equal(okCot.statusCode, 200);
+  assert.equal(okCot.json().basename, 'cot-trace.md');
+  assert.equal(okCot.json().relativePath, 'scratch/ds-task-0004/cot-trace.md');
+  assert.equal(okCot.json().lines[0].text, '# Raw CoT Trace');
+
+  const blockedInner = await api(`/discussions/${disc.id}/file-preview?path=${encodeURIComponent(path.join(scratchDir, '.env'))}`);
+  assert.equal(blockedInner.statusCode, 403);
+  const blockedOuter = await api(`/discussions/${disc.id}/file-preview?path=${encodeURIComponent(path.join(dir, 'oauth_creds.json'))}`);
+  assert.equal(blockedOuter.statusCode, 403);
 });

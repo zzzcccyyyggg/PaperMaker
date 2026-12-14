@@ -523,6 +523,7 @@ function findClosingDelimiter(text, from, delim, boundaryCheck) {
 
 const BARE_MEDIA_PATH_RE = /^(?:\.\.?\/|\/(?:home|Users|tmp|var|opt)\/)?(?:[A-Za-z0-9._+-]+\/)+[A-Za-z0-9._+-]+\.(?:pdf|png|jpe?g|gif|webp|svg)(?=$|[\s.,;:!?)\]）】」'"，。；！？、])/i;
 const BARE_ABS_DIR_RE = /^\/(?:home|Users|tmp|var|opt)\/(?:[A-Za-z0-9._+-]+\/)+(?=$|[\s.,;:!?)\]）】」'"，。；！？、])/;
+const BARE_ABS_FILE_RE = /^\/(?:home|Users|tmp|var|opt)\/(?:[A-Za-z0-9._+-]+\/)+[A-Za-z0-9._+-]+\.(?:md|markdown|mdx|txt|tex|bib|cls|sty|log|json|jsonl|ya?ml|toml|csv|tsv|py|c|h|cc|cpp|hpp|rs|go|js|mjs|cjs|ts|tsx|jsx|sh|bash|zsh|sql|html?|css|xml|diff|patch|cfg|conf|ini)(?:#L\d+(?:-L?\d+)?|:\d+(?:[-–]\d+)?)?(?=$|[\s.,;:!?)\]）】」'"，。；！？、])/i;
 
 function matchBareMediaPath(text, start) {
   const prev = text[start - 1];
@@ -530,6 +531,8 @@ function matchBareMediaPath(text, start) {
   const m = BARE_MEDIA_PATH_RE.exec(text.slice(start));
   if (m) return { raw: m[0], end: start + m[0].length };
   if (text[start] === '/') {
+    const fm = BARE_ABS_FILE_RE.exec(text.slice(start));
+    if (fm) return { raw: fm[0], end: start + fm[0].length };
     const dm = BARE_ABS_DIR_RE.exec(text.slice(start));
     if (dm) return { raw: dm[0], end: start + dm[0].length };
   }
@@ -783,7 +786,8 @@ function renderInlineNodes(host, nodes, options) {
       const trimmedCode = node.value.trim();
       const isCodeMedia = trimmedCode.includes('/') && !/\s/.test(trimmedCode) && isPreviewableMediaPath(trimmedCode);
       const isCodeAbsDir = !/\s/.test(trimmedCode) && /^\/(?:home|Users|tmp|var|opt)\/(?:[A-Za-z0-9._+-]+\/)+$/.test(trimmedCode);
-      if (isCodeMedia || isCodeAbsDir) {
+      const isCodeAbsFile = !/\s/.test(trimmedCode) && BARE_ABS_FILE_RE.test(trimmedCode);
+      if (isCodeMedia || isCodeAbsDir || isCodeAbsFile) {
         const parsed = parseLinkTarget(trimmedCode);
         if (parsed?.kind === 'file') {
           const display = formatFileDisplay('`' + trimmedCode + '`', parsed);
