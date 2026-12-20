@@ -1263,3 +1263,113 @@ body.nav-collapsed:has(.passage-actions:not([hidden])) .reading-column { padding
   font: 420 .74rem/1.42 var(--mono);
   white-space: pre-wrap; word-break: break-word;
 }
+
+/* Inline Mermaid diagrams & zoomable vector SVG lightbox */
+.md-code-actions {
+  display: inline-flex; align-items: center; gap: .28rem; flex: none;
+}
+.md-copy-btn {
+  display: inline-flex; align-items: center; min-height: 1.65rem; padding: .1rem .48rem;
+  border: 1px solid var(--line); border-radius: .32rem; background: var(--surface);
+  color: var(--subtle); font: 500 .74rem/1.2 var(--ui); cursor: pointer; white-space: nowrap;
+}
+.md-copy-btn:hover, .md-copy-btn:focus-visible {
+  border-color: var(--accent); color: var(--accent); background: var(--tint);
+}
+.md-mermaid-stage,
+.md-mermaid-modal-stage {
+  --mermaid-fontFamily: var(--ui);
+  --mermaid-fontSize: 14px;
+  --mermaid-background: var(--surface);
+  --mermaid-mainBkg: var(--tint);
+  --mermaid-primaryColor: var(--tint);
+  --mermaid-nodeBorder: color-mix(in srgb, var(--accent) 52%, var(--line));
+  --mermaid-primaryBorderColor: color-mix(in srgb, var(--accent) 52%, var(--line));
+  --mermaid-nodeTextColor: var(--ink);
+  --mermaid-primaryTextColor: var(--ink);
+  --mermaid-textColor: var(--ink);
+  --mermaid-titleColor: var(--ink);
+  --mermaid-labelColor: var(--ink);
+  --mermaid-lineColor: var(--subtle);
+  --mermaid-arrowheadColor: var(--subtle);
+  --mermaid-transitionColor: var(--subtle);
+  --mermaid-transitionLabelColor: var(--ink);
+  --mermaid-actorBkg: var(--tint);
+  --mermaid-actorBorder: color-mix(in srgb, var(--accent) 52%, var(--line));
+  --mermaid-actorTextColor: var(--ink);
+  --mermaid-actorLineColor: var(--line);
+  --mermaid-signalColor: var(--subtle);
+  --mermaid-signalTextColor: var(--ink);
+  --mermaid-stateBkg: var(--tint);
+  --mermaid-stateLabelColor: var(--ink);
+  --mermaid-stateEdgeLabelBackground: var(--surface);
+  --mermaid-stateEdgeLabelColor: var(--ink);
+  --mermaid-clusterBkg: var(--canvas);
+  --mermaid-tertiaryColor: var(--canvas);
+  --mermaid-clusterBorder: var(--line);
+  --mermaid-tertiaryBorderColor: var(--line);
+  --mermaid-edgeLabelBackground: var(--surface);
+  --mermaid-flowchartEdgeLabelBackground: var(--surface);
+  --mermaid-flowchartEdgeLabelColor: var(--ink);
+  --mermaid-strokeWidth: 1.25px;
+}
+.md-mermaid-stage {
+  display: flex; align-items: center; justify-content: center;
+  padding: .75rem .65rem; background: var(--surface);
+  overflow: auto; -webkit-overflow-scrolling: touch;
+}
+.md-mermaid-stage.is-ready { cursor: zoom-in; }
+.md-mermaid-stage svg {
+  display: block; max-width: 100% !important; max-height: 36rem;
+  width: auto !important; height: auto !important; margin-inline: auto;
+}
+.md-mermaid-loading {
+  padding: .9rem .4rem; color: var(--subtle); font: 500 .8rem/1.3 var(--ui);
+}
+.md-mermaid.is-rendered pre { border-top: 0; }
+.md-mermaid.is-error .md-code-lang { color: #b45309; }
+.md-mermaid-modal {
+  width: min(72rem, calc(100vw - 1.2rem));
+  height: min(92dvh, 60rem); max-height: 92dvh;
+  padding: clamp(.7rem, 2.2vw, 1.05rem);
+  border: 1px solid var(--line); border-radius: .75rem;
+  background: var(--canvas); color: var(--ink);
+}
+.md-mermaid-modal::backdrop { background: rgba(15, 22, 18, .56); }
+.md-mermaid-modal[open] {
+  display: grid; grid-template-rows: auto minmax(0, 1fr); gap: .55rem; overflow: hidden;
+}
+.md-mermaid-modal-head {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .4rem .6rem;
+}
+.md-mermaid-modal-title { font: 650 .96rem/1.25 var(--ui); }
+.md-mermaid-modal-tools {
+  display: inline-flex; align-items: center; flex-wrap: wrap; gap: .28rem; margin-left: auto;
+}
+.md-mermaid-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 2rem; padding: .16rem .56rem;
+  border: 1px solid var(--line); border-radius: .42rem;
+  background: var(--surface); color: var(--ink);
+  font: 500 .78rem/1.2 var(--ui); cursor: pointer; white-space: nowrap;
+}
+.md-mermaid-btn:hover, .md-mermaid-btn:focus-visible {
+  border-color: var(--accent); color: var(--accent); background: var(--tint);
+}
+.md-mermaid-btn.is-primary {
+  background: var(--accent); border-color: var(--accent); color: var(--on-accent);
+}
+.md-mermaid-modal-stage {
+  min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--line); border-radius: .52rem;
+  background: var(--surface); padding: .85rem;
+}
+.md-mermaid-modal-stage.is-fit {
+  display: flex; align-items: center; justify-content: center;
+}
+.md-mermaid-modal-stage svg { display: block; margin-inline: auto; }
+@media (max-width: 48rem) {
+  .md-mermaid-stage svg { max-height: 28rem; }
+  .md-mermaid-modal { width: calc(100vw - .6rem); height: 92dvh; max-height: 92dvh; padding: .6rem; }
+  .md-mermaid-btn { min-height: 2.05rem; padding: .16rem .46rem; font-size: .75rem; }
+}

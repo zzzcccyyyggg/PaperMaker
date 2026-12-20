@@ -862,6 +862,399 @@ function renderInlineNodes(host, nodes, options) {
   }
 }
 
+const MAX_MERMAID_CACHE = 64;
+const mermaidSvgCache = new Map();
+let mermaidLoadPromise = null;
+let mermaidReady = false;
+let mermaidRenderQueue = Promise.resolve();
+let mermaidSeq = 0;
+let mermaidModalState = null;
+
+function defaultMermaidScriptUrl() {
+  if (typeof window === 'undefined' || !window.location) return '/mobile/vendor/mermaid/mermaid.min.js?v=13.0.0';
+  return window.location.pathname.startsWith('/work')
+    ? '/work/vendor/mermaid/mermaid.min.js?v=13.0.0'
+    : '/mobile/vendor/mermaid/mermaid.min.js?v=13.0.0';
+}
+
+function lruCacheSet(map, key, value, max) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > max) map.delete(map.keys().next().value);
+}
+
+function loadMermaidRuntime(scriptUrl) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return Promise.reject(new Error('Mermaid requires a browser environment.'));
+  }
+  if (window.mermaid?.render) return Promise.resolve(window.mermaid);
+  if (mermaidLoadPromise) return mermaidLoadPromise;
+  mermaidLoadPromise = new Promise((resolve, reject) => {
+    const existing = document.querySelector('script[data-mermaid-vendor="1"]');
+    if (existing) {
+      existing.addEventListener('load', () => window.mermaid?.render ? resolve(window.mermaid) : reject(new Error('Mermaid unavailable.')), { once: true });
+      existing.addEventListener('error', () => { mermaidLoadPromise = null; reject(new Error('Mermaid script failed to load.')); }, { once: true });
+      return;
+    }
+    const script = document.createElement('script');
+    script.src = scriptUrl || defaultMermaidScriptUrl();
+    script.async = true;
+    script.dataset.mermaidVendor = '1';
+    script.onload = () => {
+      if (window.mermaid?.render) resolve(window.mermaid);
+      else { mermaidLoadPromise = null; reject(new Error('Mermaid global not found.')); }
+    };
+    script.onerror = () => {
+      script.remove();
+      mermaidLoadPromise = null;
+      reject(new Error('Mermaid script failed to load.'));
+    };
+    document.head.append(script);
+  });
+  return mermaidLoadPromise;
+}
+
+function initMermaidOnce(mermaid) {
+  if (mermaidReady) return;
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: 'strict',
+    suppressErrorRendering: true,
+    theme: 'base',
+    themeVariables: {
+      fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif',
+      fontSize: '14px',
+      background: '#f7f8f3',
+      primaryColor: '#eef3ee',
+      primaryBorderColor: '#1d4b37',
+      primaryTextColor: '#1b2420',
+      secondaryColor: '#f3f5f1',
+      secondaryBorderColor: '#6b7c73',
+      tertiaryColor: '#eef1ec',
+      tertiaryBorderColor: '#8d9b93',
+      lineColor: '#56675e',
+      textColor: '#1b2420',
+      edgeLabelBackground: '#f7f8f3',
+    },
+    flowchart: { wrappingWidth: 320, nodeSpacing: 34, rankSpacing: 38, curve: 'basis' },
+    sequence: { useMaxWidth: true },
+  });
+  mermaidReady = true;
+}
+
+function sanitizeSvgTree(svgEl) {
+  svgEl.querySelectorAll?.('script, iframe, object, embed').forEach(node => node.remove());
+  const all = [svgEl, ...(svgEl.querySelectorAll ? Array.from(svgEl.querySelectorAll('*')) : [])];
+  for (const node of all) {
+    if (!node.attributes) continue;
+    for (const attr of Array.from(node.attributes)) {
+      const name = attr.name.toLowerCase();
+      const val = String(attr.value || '').trim();
+      if (name.startsWith('on')) node.removeAttribute(attr.name);
+      else if ((name === 'href' || name === 'xlink:href') && /^javascript:/i.test(val)) node.removeAttribute(attr.name);
+    }
+  }
+}
+
+function parseSafeSvg(svgString, doc) {
+  if (typeof DOMParser === 'undefined') return null;
+  const parsed = new DOMParser().parseFromString(svgString, 'image/svg+xml');
+  if (parsed.querySelector('parsererror')) return null;
+  const root = parsed.documentElement;
+  if (!root || root.localName !== 'svg') return null;
+  const imported = doc.importNode ? doc.importNode(root, true) : root.cloneNode(true);
+  sanitizeSvgTree(imported);
+  return imported;
+}
+
+function formatMermaidType(rawType) {
+  const t = String(rawType || '').toLowerCase();
+  if (t.startsWith('flowchart')) return 'flowchart';
+  if (t.startsWith('sequence')) return 'sequence';
+  if (t.startsWith('state')) return 'state';
+  if (t.startsWith('class')) return 'class';
+  if (t.startsWith('er')) return 'ER';
+  if (t.startsWith('gantt')) return 'gantt';
+  if (t.startsWith('pie')) return 'pie';
+  if (t.startsWith('gitgraph')) return 'git';
+  if (t.startsWith('xychart')) return 'chart';
+  if (t.startsWith('mindmap')) return 'mindmap';
+  return t ? t.replace(/-v\d+$/, '') : '';
+}
+
+function parseSvgIntrinsicSize(svgEl, entry) {
+  if (entry?.width > 0 && entry?.height > 0) return { width: entry.width, height: entry.height };
+  const vb = svgEl?.getAttribute?.('viewBox')?.trim().split(/[\s,]+/).map(Number);
+  if (vb?.length === 4 && vb[2] > 0 && vb[3] > 0) return { width: vb[2], height: vb[3] };
+  return { width: 640, height: 480 };
+}
+
+const MERMAID_ZOOM_STEPS = [50, 75, 100, 125, 150, 200, 250, 350];
+
+function ensureMermaidModal(doc, onCopy) {
+  let modal = doc.getElementById('md-mermaid-modal');
+  if (modal) {
+    if (onCopy) modal._onCopy = onCopy;
+    return modal;
+  }
+  modal = doc.createElement('dialog');
+  modal.id = 'md-mermaid-modal';
+  modal.className = 'md-mermaid-modal';
+  modal.setAttribute('aria-label', 'Mermaid 图表预览');
+
+  const head = doc.createElement('div');
+  head.className = 'md-mermaid-modal-head';
+  const title = doc.createElement('strong');
+  title.className = 'md-mermaid-modal-title';
+  title.textContent = 'Mermaid 图表';
+
+  const tools = doc.createElement('div');
+  tools.className = 'md-mermaid-modal-tools';
+
+  const mkBtn = (label, cls, aria) => {
+    const b = doc.createElement('button');
+    b.type = 'button';
+    b.className = cls || 'md-mermaid-btn';
+    b.textContent = label;
+    if (aria) b.setAttribute('aria-label', aria);
+    return b;
+  };
+  const zoomOut = mkBtn('−', 'md-mermaid-btn', '缩小');
+  const zoomFit = mkBtn('适应', 'md-mermaid-btn', '适应窗口');
+  const zoomIn = mkBtn('＋', 'md-mermaid-btn', '放大');
+  const copyBtn = mkBtn('复制源码', 'md-mermaid-btn');
+  const dlBtn = mkBtn('下载 SVG', 'md-mermaid-btn');
+  const closeBtn = mkBtn('关闭', 'md-mermaid-btn is-primary');
+  tools.append(zoomOut, zoomFit, zoomIn, copyBtn, dlBtn, closeBtn);
+  head.append(title, tools);
+
+  const stage = doc.createElement('div');
+  stage.className = 'md-mermaid-modal-stage is-fit';
+  modal.append(head, stage);
+  doc.body.append(modal);
+
+  const applyZoom = () => {
+    if (!mermaidModalState) return;
+    const { svgEl, width, height, zoom } = mermaidModalState;
+    if (!svgEl) return;
+    if (zoom === 'fit') {
+      stage.classList.add('is-fit');
+      const availW = Math.max(240, (stage.clientWidth || 720) - 28);
+      const availH = Math.max(200, (stage.clientHeight || 520) - 28);
+      const scale = Math.min(1.6, availW / width, availH / height);
+      svgEl.style.width = Math.max(120, Math.round(width * scale)) + 'px';
+      svgEl.style.height = 'auto';
+      svgEl.style.maxWidth = 'none';
+      zoomFit.textContent = '适应';
+    } else {
+      stage.classList.remove('is-fit');
+      svgEl.style.width = Math.round(width * (zoom / 100)) + 'px';
+      svgEl.style.height = 'auto';
+      svgEl.style.maxWidth = 'none';
+      zoomFit.textContent = zoom + '%';
+    }
+  };
+
+  zoomOut.onclick = () => {
+    if (!mermaidModalState) return;
+    const cur = mermaidModalState.zoom === 'fit' ? 100 : mermaidModalState.zoom;
+    const prev = [...MERMAID_ZOOM_STEPS].reverse().find(z => z < cur);
+    mermaidModalState.zoom = prev || MERMAID_ZOOM_STEPS[0];
+    applyZoom();
+  };
+  zoomIn.onclick = () => {
+    if (!mermaidModalState) return;
+    const cur = mermaidModalState.zoom === 'fit' ? 100 : mermaidModalState.zoom;
+    mermaidModalState.zoom = MERMAID_ZOOM_STEPS.find(z => z > cur) || MERMAID_ZOOM_STEPS.at(-1);
+    applyZoom();
+  };
+  zoomFit.onclick = () => {
+    if (!mermaidModalState) return;
+    mermaidModalState.zoom = mermaidModalState.zoom === 'fit' ? 100 : 'fit';
+    applyZoom();
+  };
+  copyBtn.onclick = () => {
+    if (!mermaidModalState) return;
+    const fn = modal._onCopy;
+    if (fn) fn(mermaidModalState.source, copyBtn);
+    else if (navigator.clipboard?.writeText) void navigator.clipboard.writeText(mermaidModalState.source);
+  };
+  dlBtn.onclick = () => {
+    if (!mermaidModalState?.svgText) return;
+    const blob = new Blob([mermaidModalState.svgText], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = doc.createElement('a');
+    a.href = url;
+    a.download = `mermaid-${mermaidModalState.diagramType || 'diagram'}.svg`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  closeBtn.onclick = () => modal.close();
+  modal.addEventListener('click', e => { if (e.target === modal) modal.close(); });
+  modal.addEventListener('close', () => {
+    mermaidModalState = null;
+    stage.replaceChildren();
+  });
+  modal._onCopy = onCopy || null;
+  modal._applyZoom = applyZoom;
+  modal._stage = stage;
+  modal._title = title;
+  return modal;
+}
+
+function openMermaidModal(entry, source, options) {
+  const doc = options.doc || document;
+  const modal = ensureMermaidModal(doc, options.onCopy);
+  const svgEl = parseSafeSvg(entry.svg, doc);
+  if (!svgEl) return;
+  const { width, height } = parseSvgIntrinsicSize(svgEl, entry);
+  svgEl.removeAttribute('width');
+  svgEl.removeAttribute('height');
+  const typeLabel = formatMermaidType(entry.diagramType);
+  modal._title.textContent = typeLabel ? `Mermaid · ${typeLabel}` : 'Mermaid 图表';
+  modal._stage.replaceChildren(svgEl);
+  mermaidModalState = { svgEl, svgText: entry.svg, source, width, height, diagramType: typeLabel || 'diagram', zoom: 'fit' };
+  if (!modal.open) modal.showModal();
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => modal._applyZoom?.());
+  else modal._applyZoom?.();
+}
+
+function enqueueMermaidRender(source, scriptUrl, explicitMermaid) {
+  const key = source.trim();
+  const cached = mermaidSvgCache.get(key);
+  if (cached) return Promise.resolve(cached);
+  const task = mermaidRenderQueue.then(async () => {
+    const again = mermaidSvgCache.get(key);
+    if (again) return again;
+    const mermaid = explicitMermaid || await loadMermaidRuntime(scriptUrl);
+    initMermaidOnce(mermaid);
+    const id = 'pm-mmd-' + (++mermaidSeq);
+    const res = await mermaid.render(id, key);
+    const entry = {
+      svg: res.svg,
+      diagramType: res.diagramType || '',
+      width: Number(res.width) || 0,
+      height: Number(res.height) || 0,
+    };
+    lruCacheSet(mermaidSvgCache, key, entry, MAX_MERMAID_CACHE);
+    return entry;
+  });
+  mermaidRenderQueue = task.catch(() => {});
+  return task;
+}
+
+function renderMermaidBlock(host, block, options, doc) {
+  const source = block.text.trim();
+  const wrap = doc.createElement('div');
+  wrap.className = 'md-code md-mermaid';
+
+  const bar = doc.createElement('div');
+  bar.className = 'md-code-bar';
+  const lang = doc.createElement('span');
+  lang.className = 'md-code-lang';
+  lang.textContent = 'mermaid';
+  const actions = doc.createElement('span');
+  actions.className = 'md-code-actions';
+
+  const zoomBtn = doc.createElement('button');
+  zoomBtn.type = 'button';
+  zoomBtn.className = 'md-copy-btn md-mermaid-zoom-btn';
+  zoomBtn.textContent = '放大';
+  zoomBtn.hidden = true;
+
+  const toggleBtn = doc.createElement('button');
+  toggleBtn.type = 'button';
+  toggleBtn.className = 'md-copy-btn md-mermaid-toggle-btn';
+  toggleBtn.textContent = '源码';
+  toggleBtn.hidden = true;
+
+  actions.append(zoomBtn, toggleBtn);
+  if (options.onCopy) {
+    const copyBtn = doc.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'md-copy-btn';
+    copyBtn.textContent = '复制';
+    copyBtn.onclick = () => options.onCopy(block.text, copyBtn);
+    actions.append(copyBtn);
+  }
+  bar.append(lang, actions);
+
+  const stage = doc.createElement('div');
+  stage.className = 'md-mermaid-stage';
+  stage.hidden = true;
+
+  const pre = doc.createElement('pre');
+  const code = doc.createElement('code');
+  code.textContent = block.text;
+  pre.append(code);
+
+  wrap.append(bar, stage, pre);
+  host.append(wrap);
+
+  if (!source || options.mermaid === false) return;
+  const canRender = Boolean(options.mermaid) || (typeof window !== 'undefined' && typeof document !== 'undefined' && typeof DOMParser !== 'undefined');
+  if (!canRender) return;
+
+  let renderedEntry = null;
+  let showingSource = false;
+
+  const applyView = () => {
+    if (!renderedEntry) {
+      stage.hidden = true;
+      pre.hidden = false;
+      zoomBtn.hidden = true;
+      toggleBtn.hidden = true;
+      return;
+    }
+    stage.hidden = showingSource;
+    pre.hidden = !showingSource;
+    zoomBtn.hidden = showingSource;
+    toggleBtn.hidden = false;
+    toggleBtn.textContent = showingSource ? '图表' : '源码';
+  };
+
+  const mountEntry = entry => {
+    const svgEl = parseSafeSvg(entry.svg, doc);
+    if (!svgEl) return false;
+    renderedEntry = entry;
+    const typeLabel = formatMermaidType(entry.diagramType);
+    lang.textContent = typeLabel ? `mermaid · ${typeLabel}` : 'mermaid';
+    stage.replaceChildren(svgEl);
+    stage.classList.add('is-ready');
+    stage.title = '点击放大查看图表';
+    stage.onclick = () => openMermaidModal(entry, block.text, options);
+    zoomBtn.onclick = () => openMermaidModal(entry, block.text, options);
+    toggleBtn.onclick = () => {
+      showingSource = !showingSource;
+      applyView();
+    };
+    wrap.classList.add('is-rendered');
+    wrap.classList.remove('is-error');
+    applyView();
+    return true;
+  };
+
+  const cached = mermaidSvgCache.get(source);
+  if (cached && mountEntry(cached)) return;
+
+  const hint = doc.createElement('span');
+  hint.className = 'md-mermaid-loading';
+  hint.textContent = '正在渲染图表…';
+  stage.replaceChildren(hint);
+  stage.hidden = false;
+
+  void enqueueMermaidRender(source, options.mermaidUrl || defaultMermaidScriptUrl(), options.mermaid).then(entry => {
+    if (!mountEntry(entry)) {
+      wrap.classList.add('is-error');
+      applyView();
+    }
+  }, () => {
+    wrap.classList.add('is-error');
+    lang.textContent = 'mermaid · 源码';
+    applyView();
+  });
+}
+
 function renderBlocks(host, blocks, options) {
   const doc = options.doc || document;
   const katex = options.katex ?? (typeof window !== 'undefined' ? window.katex : null);
@@ -881,6 +1274,10 @@ function renderBlocks(host, blocks, options) {
       renderInlineNodes(p, parseInline(block.text), options);
       host.append(p);
     } else if (block.type === 'code') {
+      if (/^mermaid$/i.test(block.lang || '')) {
+        renderMermaidBlock(host, block, options, doc);
+        continue;
+      }
       const wrap = doc.createElement('div');
       wrap.className = 'md-code';
       const bar = doc.createElement('div');

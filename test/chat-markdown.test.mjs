@@ -258,3 +258,35 @@ test('collects media references from file links, markdown images, inline code pa
     { path: '/home/zzzccc/BASS/COLSO-Artifact/paper/', text: 'paper/' },
   ]);
 });
+
+test('renders mermaid fenced code blocks with diagram toolbar and safe source fallback in non-DOM envs', () => {
+  const doc = fakeDocument();
+  const root = doc.createElement('div');
+  let copied = '';
+  const sample = [
+    '```mermaid',
+    'flowchart TD',
+    '  A["Phase 2a"] --> B["Phase 2b"]',
+    '```',
+  ].join('\n');
+
+  renderMarkdown(root, sample, {
+    doc,
+    katex: null,
+    onCopy: text => { copied = text; },
+  });
+
+  const wraps = root.findAll(n => n.className === 'md-code md-mermaid');
+  assert.equal(wraps.length, 1);
+  const lang = wraps[0].findAll(n => n.className === 'md-code-lang')[0];
+  assert.equal(lang.text, 'mermaid');
+  const zoomBtn = wraps[0].findAll(n => n.className?.includes('md-mermaid-zoom-btn'))[0];
+  const toggleBtn = wraps[0].findAll(n => n.className?.includes('md-mermaid-toggle-btn'))[0];
+  const copyBtn = wraps[0].findAll(n => n.className === 'md-copy-btn')[0];
+  assert.equal(zoomBtn.hidden, true);
+  assert.equal(toggleBtn.hidden, true);
+  copyBtn.onclick();
+  assert.match(copied, /^flowchart TD/);
+  const code = wraps[0].findAll(n => n.tagName === 'CODE')[0];
+  assert.match(code.text, /Phase 2a.*Phase 2b/s);
+});

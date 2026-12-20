@@ -1,6 +1,6 @@
 import { renderBlock, proseEditor } from './latex.mjs';
 import { closestBlock, evidenceFor, loadPaper, searchPaperBlocks } from './paper.mjs';
-import { chatPanel } from './chat.mjs?v=3';
+import { chatPanel } from './chat.mjs?v=4';
 import { pdfPanel } from './pdf.mjs';
 import { reviewPanel } from './review.mjs';
 import { researchPanel } from './research.mjs';

@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { gzipSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
@@ -54,6 +55,24 @@ for (const dir of ['standard_fonts', 'cmaps', 'wasm']) app.get('/mobile/vendor/p
   const name = req.params.file;
   if (!/^[\w-]+\.(pfb|ttf|bcmap|wasm|js)$/.test(name)) return reply.code(404).send();
   return reply.sendFile(name, path.join(pdfjs, dir));
+});
+const mermaidBundlePath = path.join(home, 'node_modules/mermaid/dist/mermaid.min.js');
+let mermaidCache = null;
+app.get('/mobile/vendor/mermaid/mermaid.min.js', async (req, reply) => {
+  if (!mermaidCache) {
+    const raw = await fs.readFile(mermaidBundlePath);
+    const stat = await fs.stat(mermaidBundlePath);
+    mermaidCache = { raw, gz: gzipSync(raw, { level: 6 }), tag: `"mermaid-${stat.size}-${Math.trunc(stat.mtimeMs)}"` };
+  }
+  reply.header('ETag', mermaidCache.tag)
+    .header('Cache-Control', 'private, max-age=604800, immutable')
+    .header('Vary', 'Accept-Encoding')
+    .type('application/javascript; charset=utf-8');
+  if (req.headers['if-none-match'] === mermaidCache.tag) return reply.code(304).send();
+  if (/\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''))) {
+    return reply.header('Content-Encoding', 'gzip').send(mermaidCache.gz);
+  }
+  return reply.send(mermaidCache.raw);
 });
 app.post('/api/mobile/open', req => projects.openPaper(runtime.workspace, req.body || {}));
 app.post('/api/mobile/import', req => projects.copyPaper(runtime.workspace, data, req.body || {}));
